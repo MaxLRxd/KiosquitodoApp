@@ -41,6 +41,33 @@
 		return d.items.reduce((acc, it) => acc + it.cantidad * it.precio_unitario, 0);
 	}
 
+	function yaDevuelta(ventaId: number, productoId: number): number {
+		return devoluciones
+			.filter((d) => d.venta_id === ventaId)
+			.reduce(
+				(total, d) =>
+					total +
+					d.items
+						.filter((it) => it.producto_id === productoId)
+						.reduce((suma, it) => suma + it.cantidad, 0),
+				0
+			);
+	}
+
+	function disponibleDevolver(v: Venta, productoId: number): number {
+		const vendido = v.items
+			.filter((it) => it.producto_id === productoId)
+			.reduce((total, it) => total + it.cantidad, 0);
+		return Math.max(0, vendido - yaDevuelta(v.id, productoId));
+	}
+
+	function saldoDisponible(v: Venta): number {
+		return [...new Set(v.items.map((it) => it.producto_id))].reduce(
+			(total, productoId) => total + disponibleDevolver(v, productoId),
+			0
+		);
+	}
+
 	function horaLegible(hora: string): string {
 		return hora.length >= 16 ? hora.slice(11, 16) : hora;
 	}
@@ -130,7 +157,8 @@
 		if (await verificarCaja()) return;
 		ventaSel = v;
 		cantidades = {};
-		for (const it of v.items) cantidades[it.producto_id] = String(it.cantidad);
+		for (const it of v.items)
+			cantidades[it.producto_id] = String(disponibleDevolver(v, it.producto_id));
 		motivo = '';
 		modalDevolucion = true;
 	}
@@ -250,7 +278,7 @@
 						</p>
 						<button
 							onclick={() => void abrirDevolucion(ventaBusqueda!)}
-							disabled={cajaCerrada}
+							disabled={cajaCerrada || saldoDisponible(ventaBusqueda!) === 0}
 							class="btn-danger btn-sm mt-2"
 						>
 							Devolver
@@ -307,8 +335,12 @@
 							<p class="mt-1.5 text-lg font-bold tabular-nums text-slate-900">
 								{formatearPesos(v.total)}
 							</p>
-							<button onclick={() => void abrirDevolucion(v)} disabled={cajaCerrada} class="btn-danger btn-sm mt-2">
-								Devolver
+							<button
+								onclick={() => void abrirDevolucion(v)}
+								disabled={cajaCerrada || saldoDisponible(v) === 0}
+								class="btn-danger btn-sm mt-2"
+							>
+								{saldoDisponible(v) === 0 ? 'Devuelta total' : 'Devolver'}
 							</button>
 						</div>
 					</div>
@@ -389,8 +421,8 @@
 					Devolver venta #<span class="tabular-nums">{ventaSel.id}</span>
 				</h3>
 				<p class="mt-1 text-xs leading-relaxed text-slate-500">
-					Marcá la cantidad a devolver de cada ítem (0 = no devolver). Esta devolución podés
-					compensarla fuera del sistema; no aplica reverso automático de Mercado Pago.
+					Marcá la cantidad a devolver de cada ítem (0 = no devolver). El tope es lo vendido
+					menos lo ya devuelto; no aplica reverso automático de Mercado Pago.
 				</p>
 			</div>
 
@@ -400,7 +432,10 @@
 						<div class="text-sm">
 							<p class="font-semibold text-slate-800">{nombreProducto(it.producto_id)}</p>
 							<p class="text-xs text-slate-500">
-								{formatearPesos(it.precio_unitario)} · vendidos: {it.cantidad}
+								{formatearPesos(it.precio_unitario)} · vendidos: {it.cantidad} · ya devueltos: {yaDevuelta(
+									ventaSel.id,
+									it.producto_id
+								)} · disponibles: {disponibleDevolver(ventaSel, it.producto_id)}
 							</p>
 						</div>
 						<label class="flex items-center gap-2 text-xs font-semibold text-slate-500">
@@ -408,7 +443,7 @@
 							<input
 								type="number"
 								min="0"
-								max={it.cantidad}
+								max={disponibleDevolver(ventaSel, it.producto_id)}
 								bind:value={cantidades[it.producto_id]}
 								class="input-compact w-20 text-right tabular-nums"
 							/>

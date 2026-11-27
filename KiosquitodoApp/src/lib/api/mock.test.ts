@@ -24,7 +24,13 @@ import {
 	tiendaMock,
 	validarBarcode
 } from './mock';
-import type { ConfiguracionApp, ItemVenta, NuevoProducto, NuevaVenta } from '$lib/types';
+import type {
+	ConfiguracionApp,
+	EstadoActualizacion,
+	ItemVenta,
+	NuevoProducto,
+	NuevaVenta
+} from '$lib/types';
 
 beforeEach(() => {
 	reiniciarTiendaMock();
@@ -461,6 +467,36 @@ describe('mock: preferencias', () => {
 	});
 });
 
+describe('mock: actualizaciones', () => {
+	it('estado_actualizacion refleja el endpoint guardado', async () => {
+		await ejecutarMock('guardar_configuracion', {
+			configuracion: {
+				sync_intervalo_minutos: 15,
+				inactividad_minutos: 5,
+				sonidos_activos: true,
+				backup_dir: 'mock://KioscoBackups',
+				actualizaciones_url: 'https://updates.example.com/latest.json',
+				actualizaciones_auto: false
+			}
+		});
+		const estado = await ejecutarMock<EstadoActualizacion>('estado_actualizacion');
+		expect(estado).toEqual({
+			version_actual: '0.1.0',
+			endpoint: 'https://updates.example.com/latest.json',
+			endpoint_configurado: true,
+			auto_verificar: false
+		});
+	});
+
+	it('buscar_actualizacion no inventa versiones en el navegador', async () => {
+		expect(await ejecutarMock('buscar_actualizacion')).toBeNull();
+	});
+
+	it('instalar_actualizacion avisa que requiere la app de escritorio', () => {
+		expect(() => ejecutarMock('instalar_actualizacion')).toThrow(/app de escritorio/);
+	});
+});
+
 describe('mock: PIN y bloqueo', () => {
 	it('pin_configurado arranca en false', async () => {
 		expect(await ejecutarMock<boolean>('pin_configurado')).toBe(false);
@@ -588,5 +624,29 @@ describe('mock: devoluciones', () => {
 		expect(resumen.total_mp).toBe(0);
 		expect(resumen.total_ventas).toBe(0);
 		expect(resumen.delta_mp).toBe(0);
+	});
+
+	it('no permite devolver dos veces la misma compra ni duplicar cantidades', () => {
+		const pedido: NuevaVenta = {
+			items: [{ producto_id: 1, cantidad: 2, precio_unitario: 9000 }],
+			medio_pago: 'efectivo',
+			monto_efectivo: 18000,
+			monto_mp: 0,
+			descripcion_mp: null
+		};
+		const venta = mockRegistrarVenta(pedido);
+		const item: ItemVenta = { producto_id: 1, cantidad: 2, precio_unitario: 9000 };
+
+		expect(() => mockRegistrarDevolucion(venta.id, [item, item])).toThrow(
+			/No se puede devolver 4 unidades/
+		);
+		mockRegistrarDevolucion(venta.id, [item]);
+		expect(() => mockRegistrarDevolucion(venta.id, [item])).toThrow(/ya devueltas 2/);
+
+		expect(mockListarDevoluciones()).toHaveLength(1);
+		expect(tiendaMock.productos.find((p) => p.id === 1)?.stock).toBe(6);
+		const resumen = mockResumenDiario(hoy());
+		expect(resumen.total_efectivo).toBe(0);
+		expect(resumen.total_ventas).toBe(0);
 	});
 });

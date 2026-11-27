@@ -100,26 +100,41 @@ fn flujo_completo_en_bd_real() {
     assert_eq!(p_svc.buscar_por_id(coca.id).unwrap().unwrap().stock, 8);
     assert_eq!(p_svc.buscar_por_id(agua.id).unwrap().unwrap().stock, 19);
 
-    // ── Devolución parcial ────────────────────────────────────────────
+    // ── Devoluciones parciales con tope acumulado ─────────────────────
+    let devolver_coca = |cantidad| {
+        VentaItem {
+            producto_id: coca.id,
+            cantidad,
+            precio_unitario: 3500,
+        }
+    };
     v_svc
         .registrar_devolucion(
             venta.id,
-            &[VentaItem {
-                producto_id: coca.id,
-                cantidad: 1,
-                precio_unitario: 3500,
-            }],
+            &[devolver_coca(1)],
             Some("cliente se arrepintió"),
         )
         .expect("registrar devolución");
     assert_eq!(p_svc.buscar_por_id(coca.id).unwrap().unwrap().stock, 9);
 
+    v_svc
+        .registrar_devolucion(venta.id, &[devolver_coca(1)], None)
+        .expect("registrar la segunda devolución parcial");
+    assert_eq!(p_svc.buscar_por_id(coca.id).unwrap().unwrap().stock, 10);
+
+    let error = v_svc
+        .registrar_devolucion(venta.id, &[devolver_coca(1)], None)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("ya devueltas 2"));
+    assert_eq!(p_svc.buscar_por_id(coca.id).unwrap().unwrap().stock, 10);
+
     let devoluciones = VentaSqlite::new(db.clone())
         .listar_devoluciones()
         .expect("listar devoluciones");
-    assert_eq!(devoluciones.len(), 1);
+    assert_eq!(devoluciones.len(), 2);
     assert_eq!(devoluciones[0].items.len(), 1);
-    assert_eq!(devoluciones[0].motivo.as_deref(), Some("cliente se arrepintió"));
+    assert_eq!(devoluciones[1].motivo.as_deref(), Some("cliente se arrepintió"));
 
     // ── Cierre de caja ────────────────────────────────────────────────
     // `venta.hora` se guarda en UTC; el día operativo es el local.
@@ -133,14 +148,14 @@ fn flujo_completo_en_bd_real() {
         .resumen_diario(&fecha)
         .expect("resumen diario");
     assert_eq!(resumen.cantidad_ventas, 1);
-    assert_eq!(resumen.total_ventas, 5000);
-    assert_eq!(resumen.total_efectivo, 5000);
+    assert_eq!(resumen.total_ventas, 1500);
+    assert_eq!(resumen.total_efectivo, 1500);
 
     let cierre = c_svc
         .cerrar_caja(&fecha)
         .expect("cerrar caja");
     assert!(cierre.id > 0);
-    assert_eq!(cierre.resumen.total_ventas, 5000);
+    assert_eq!(cierre.resumen.total_ventas, 1500);
     assert_eq!(c_svc.listar_cierres().unwrap().len(), 1);
 
     // ── CSV ───────────────────────────────────────────────────────────
@@ -148,7 +163,7 @@ fn flujo_completo_en_bd_real() {
         .exportar_csv(&fecha, &fecha)
         .expect("exportar csv");
     assert!(csv.contains("cantidad_ventas"));
-    assert!(csv.contains("1"));
+    assert!(csv.contains("1500"));
 
     let error_caja = c_svc.validar_caja_abierta(&fecha).unwrap_err().to_string();
     assert!(error_caja.contains("Reabrí la caja"));

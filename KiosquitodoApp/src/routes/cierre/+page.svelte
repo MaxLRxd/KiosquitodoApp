@@ -191,7 +191,7 @@
 				<p class="stat-hint">Estimado del día</p>
 			</div>
 			<div class="stat-card">
-				<p class="stat-label">Δ Mercado Pago</p>
+				<p class="stat-label">Pendiente de acreditar</p>
 				<p
 					class="stat-value {resumen.delta_mp > 0
 						? 'text-emerald-700'

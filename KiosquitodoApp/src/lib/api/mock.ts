@@ -432,7 +432,7 @@ export function mockAjustarStock(
 
 // ── Categorías ────────────────────────────────────────────────────────────
 
-/** Lista todas las categorías (No existe ese command en el backend aún). */
+/** Lista todas las categorías (command real expuesto por `producto_cmd`). */
 export function mockListarCategorias(): Categoria[] {
 	return [...tiendaMock.categorias].sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
 }
@@ -673,10 +673,8 @@ export function mockListarVentasDia(fecha: string): Venta[] {
 
 /**
  * `registrar_devolucion(venta_id, items, motivo)` con las validaciones del
- * servicio (venta existente, al menos un ítem, cantidades positivas); repone
- * stock por ítem y registra la devolución. El repo Rust no valida que los
- * ítems pertenezcan a la venta original ni topes de cantidad: el mock lo
- * espeja igual.
+ * servicio y del repo: cupo acumulado por producto (vendido - ya devuelto) y
+ * precio original de la venta. Repone stock y registra la devolución.
  */
 export function mockRegistrarDevolucion(
 	ventaId: number,
@@ -688,10 +686,47 @@ export function mockRegistrarDevolucion(
 	const ventaOriginal = tiendaMock.ventas.find((v) => v.id === ventaId);
 	if (!ventaOriginal) throw new Error('La venta no existe');
 	if (items.length === 0) throw new Error('La devolución debe tener al menos un ítem');
-	if (items.some((i) => i.cantidad <= 0))
-		throw new Error('La cantidad devuelta de cada ítem debe ser mayor a cero');
 
+	const solicitadas = new Map<number, number>();
 	for (const item of items) {
+		if (item.cantidad <= 0)
+			throw new Error('La cantidad devuelta de cada ítem debe ser mayor a cero');
+		solicitadas.set(item.producto_id, (solicitadas.get(item.producto_id) ?? 0) + item.cantidad);
+	}
+
+	const yaDevuelta = new Map<number, number>();
+	for (const d of tiendaMock.devoluciones.filter((d) => d.venta_id === ventaId)) {
+		for (const it of d.items) {
+			yaDevuelta.set(it.producto_id, (yaDevuelta.get(it.producto_id) ?? 0) + it.cantidad);
+		}
+	}
+
+	const asignadas: ItemVenta[] = [];
+	for (const [productoId, cantidadSolicitada] of solicitadas) {
+		const lineas = ventaOriginal.items.filter((it) => it.producto_id === productoId);
+		const vendido = lineas.reduce((total, it) => total + it.cantidad, 0);
+		const devuelto = yaDevuelta.get(productoId) ?? 0;
+		if (vendido === 0)
+			throw new Error(`El producto ${productoId} no pertenece a la venta ${ventaId}`);
+		if (cantidadSolicitada > vendido - devuelto)
+			throw new Error(
+				`No se puede devolver ${cantidadSolicitada} unidades del producto ${productoId}: vendidas ${vendido}, ya devueltas ${devuelto}`
+			);
+
+		let restante = cantidadSolicitada;
+		for (const linea of lineas) {
+			if (restante <= 0) break;
+			const cantidad = Math.min(restante, linea.cantidad);
+			asignadas.push({
+				producto_id: productoId,
+				cantidad,
+				precio_unitario: linea.precio_unitario
+			});
+			restante -= cantidad;
+		}
+	}
+
+	for (const item of asignadas) {
 		const producto = tiendaMock.productos.find((p) => p.id === item.producto_id);
 		if (producto) producto.stock += item.cantidad;
 	}
@@ -702,7 +737,7 @@ export function mockRegistrarDevolucion(
 		fecha: horaLocalIso(),
 		medio_reintegro: ventaOriginal.medio_pago === 'mercado_pago' ? 'mercado_pago' : 'efectivo',
 		motivo: motivo?.trim() || null,
-		items: items.map((it) => ({ ...it }))
+		items: asignadas
 	};
 	tiendaMock.devoluciones = [...tiendaMock.devoluciones, devolucion];
 	return devolucion;
@@ -710,8 +745,8 @@ export function mockRegistrarDevolucion(
 
 /**
  * `listar_devoluciones()`: devoluciones recientes, más nuevas primero.
- * NOTA: el backend no expone este command aún (solo `registrar_devolucion`);
- * es mock-only hasta definir el command de listado.
+ * El backend expone el command real en `venta_cmd.rs`; aquí solo se emula
+ * el estado en memoria para el modo navegador.
  */
 export function mockListarDevoluciones(): DevolucionRegistrada[] {
 	return [...tiendaMock.devoluciones].sort((a, b) => b.fecha.localeCompare(a.fecha));

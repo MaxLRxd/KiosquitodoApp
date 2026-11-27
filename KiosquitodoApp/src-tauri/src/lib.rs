@@ -21,8 +21,8 @@ pub fn run() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
         ))
-        // Registrado sin endpoint ni clave pública: no se llama a `check()`,
-        // así que el arranque no depende de un servidor de actualizaciones.
+        // Registrado con pubkey embebida pero sin `endpoints`: no se llama a
+        // `check()`, así que el arranque no depende de un servidor de actualizaciones.
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let cfg = config::AppConfig::resolver()

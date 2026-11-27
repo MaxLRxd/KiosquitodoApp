@@ -13,7 +13,9 @@
     "test:watch": "vitest",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
-    "tauri:build": "tauri build"
+    "tauri:build": "tauri build",
+    "release": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-release.ps1",
+    "release:manifest": "node scripts/generar-latest.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.0.0",

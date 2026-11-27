@@ -786,25 +786,41 @@ fn init_logging() {
 
 ## Auto-update (actualización automática)
 
-Se utiliza `tauri-plugin-updater` para distribuir actualizaciones. El flujo es:
+Implementado sobre `tauri-plugin-updater`:
 
-1. El desarrollador genera un nuevo build (`npm run tauri build`).
-2. Sube el instalador `.exe` y `.msi` a GitHub Releases.
-3. Actualiza el archivo `update.json` en un hosting estático (GitHub Pages, Vercel, Netlify, etc.).
-4. Al iniciar la app, Tauri verifica el `update.json` comparando la versión actual con la disponible.
-5. Si hay actualización, se muestra un diálogo "Nueva versión disponible. ¿Descargar ahora?".
-6. La descarga e instalación ocurren en segundo plano; la app se reinicia automáticamente.
+- **Endpoint configurable** desde Configuración (`actualizaciones_url`), por defecto
+  `https://github.com/MaxLRxd/KiosquitodoApp/releases/latest/download/latest.json`.
+  El endpoint vive en las preferencias para poder apuntar a un hosting propio sin
+  recompilar.
+- **Verificación al iniciar** opcional (`actualizaciones_auto`), además de
+  "Buscar actualizaciones" manual en Configuración.
+- **Firma obligatoria**: la clave pública está embebida en `tauri.conf.json`
+  (`plugins.updater.pubkey`); la privada vive fuera del repo
+  (`%USERPROFILE%\.tauri\kiosco.key`). Un instalador sin firma válida se rechaza.
+- **Instalación**: en Windows se usa el modo `passive`; al terminar, la app se
+  reinicia. El backend emite `actualizacion:progreso` y el frontend muestra la
+  barra de avance en un modal global.
 
-### Ejemplo de `update.json`
+### Flujo de publicación
+
+1. Subir la versión en `tauri.conf.json` y `package.json`.
+2. `npm run release` → build firmado (`createUpdaterArtifacts: true`) y generación
+   de `latest.json` en `src-tauri/target/release/bundle/`.
+3. Subir el instalador NSIS `*-setup.exe` y su `.sig` al release de GitHub con tag
+   `v<versión>`.
+4. Publicar `latest.json` en la URL configurada en la app.
+
+### Ejemplo de `latest.json`
+
 ```json
 {
-  "version": "1.1.0",
+  "version": "0.2.0",
   "notes": "Nueva versión: mejoras en conciliación y corrección de errores.",
-  "pub_date": "2026-07-01T12:00:00Z",
+  "pub_date": "2026-11-27T12:00:00Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ...",
-      "url": "https://github.com/user/kiosco-app/releases/download/v1.1.0/app_1.1.0_x64.msi"
+      "signature": "<contenido del archivo .sig>",
+      "url": "https://github.com/MaxLRxd/KiosquitodoApp/releases/latest/download/KiosquitodoApp_0.2.0_x64-setup.exe"
     }
   }
 }

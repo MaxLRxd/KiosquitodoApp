@@ -5,6 +5,7 @@ use crate::errors::{AppError, AppResult};
 use crate::infrastructure::db::DbConn;
 use crate::ports::venta_repo::VentaRepo;
 use rusqlite::{params, Connection, OptionalExtension, Row};
+use std::collections::HashMap;
 
 fn medio_pago_a_db(mp: MedioPago) -> &'static str {
     match mp {
@@ -210,6 +211,68 @@ impl VentaRepo for VentaSqlite {
         let conn = self.db.conn.lock().expect("lock");
         let tx = conn.unchecked_transaction()?;
 
+        let mut solicitadas: HashMap<i64, i64> = HashMap::new();
+        for item in items {
+            if item.cantidad <= 0 {
+                return Err(AppError::negocio(
+                    "La cantidad devuelta de cada ítem debe ser mayor a cero",
+                ));
+            }
+            let entrada = solicitadas.entry(item.producto_id).or_insert(0);
+            *entrada = entrada.saturating_add(item.cantidad);
+        }
+
+        let mut asignadas: Vec<(i64, i64, i64, i64)> = Vec::new();
+        for (producto_id, cantidad_solicitada) in &solicitadas {
+            let mut lineas = tx.prepare(
+                "SELECT vi.id, vi.cantidad, vi.precio_unitario, \
+                        COALESCE(SUM(di.cantidad), 0) \
+                 FROM venta_items vi \
+                 LEFT JOIN devolucion_items di ON di.venta_item_id = vi.id \
+                 WHERE vi.venta_id = ?1 AND vi.producto_id = ?2 \
+                 GROUP BY vi.id \
+                 ORDER BY vi.id",
+            )?;
+            let filas = lineas
+                .query_map(params![venta_id, producto_id], |fila| {
+                    Ok((
+                        fila.get::<_, i64>(0)?,
+                        fila.get::<_, i64>(1)?,
+                        fila.get::<_, i64>(2)?,
+                        fila.get::<_, i64>(3)?,
+                    ))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            if filas.is_empty() {
+                return Err(AppError::negocio(format!(
+                    "El producto {producto_id} no pertenece a la venta {venta_id}"
+                )));
+            }
+            let vendido: i64 = filas.iter().map(|f| f.1).sum();
+            let devuelto: i64 = filas.iter().map(|f| f.3).sum();
+            if *cantidad_solicitada > vendido - devuelto {
+                return Err(AppError::negocio(format!(
+                    "No se puede devolver {cantidad_solicitada} unidades del producto {producto_id}: vendidas {vendido}, ya devueltas {devuelto}"
+                )));
+            }
+            let mut restante = *cantidad_solicitada;
+            for (venta_item_id, cantidad, precio_unitario, ya_devuelto) in filas {
+                let cupo = cantidad - ya_devuelto;
+                if cupo <= 0 || restante <= 0 {
+                    continue;
+                }
+                let a_devolver = restante.min(cupo);
+                asignadas.push((*producto_id, venta_item_id, a_devolver, precio_unitario));
+                restante -= a_devolver;
+            }
+            if restante != 0 {
+                return Err(AppError::negocio(format!(
+                    "No hay cupo suficiente para devolver el producto {producto_id}"
+                )));
+            }
+            drop(lineas);
+        }
+
         // El reintegro espeja el medio de pago de la venta original: si fue
         // en efectivo (o mixto), se devuelve efectivo; si fue solo MP, MP.
         let medio_pago: String = tx.query_row(
@@ -231,7 +294,8 @@ impl VentaRepo for VentaSqlite {
         )?;
         let devolucion_id = tx.last_insert_rowid();
 
-        // Insertar ítems y devolver stock
+        // Insertar ítems y devolver stock usando el cupo validado y el precio
+        // original de cada línea de venta (no el que envía el cliente).
         {
             let mut dev_items = tx.prepare(
                 "INSERT INTO devolucion_items \
@@ -247,40 +311,24 @@ impl VentaRepo for VentaSqlite {
                  VALUES (?1, 'devolucion', ?2, ?3, ?4, ?5)",
             )?;
 
-            for item in items {
-                // La devolución referencia la línea de venta original.
-                let venta_item_id: i64 = tx
-                    .query_row(
-                        "SELECT id FROM venta_items \
-                         WHERE venta_id = ?1 AND producto_id = ?2 ORDER BY id LIMIT 1",
-                        params![venta_id, item.producto_id],
-                        |r| r.get(0),
-                    )
-                    .optional()?
-                    .ok_or_else(|| {
-                        AppError::from(format!(
-                            "El producto {} no pertenece a la venta {venta_id}",
-                            item.producto_id
-                        ))
-                    })?;
-
-                let monto = item.cantidad.saturating_mul(item.precio_unitario);
-                dev_items.execute(params![devolucion_id, venta_item_id, item.cantidad, monto])?;
+            for (producto_id, venta_item_id, cantidad, precio_unitario) in asignadas {
+                let monto = cantidad.saturating_mul(precio_unitario);
+                dev_items.execute(params![devolucion_id, venta_item_id, cantidad, monto])?;
 
                 let stock_actual: i64 = tx
                     .query_row(
                         "SELECT stock FROM productos WHERE id = ?1",
-                        params![item.producto_id],
+                        params![producto_id],
                         |r| r.get(0),
                     )
                     .optional()?
                     .unwrap_or(0);
-                upd.execute(params![item.cantidad, item.producto_id])?;
+                upd.execute(params![cantidad, producto_id])?;
                 mov.execute(params![
-                    item.producto_id,
-                    item.cantidad,
+                    producto_id,
+                    cantidad,
                     stock_actual,
-                    stock_actual + item.cantidad,
+                    stock_actual + cantidad,
                     devolucion_id,
                 ])?;
             }
@@ -477,6 +525,121 @@ mod tests {
 
         let p1_act = productos.buscar_por_id(p1.id).unwrap().unwrap();
         assert_eq!(p1_act.stock, 8); // 10 - 4 + 2
+    }
+
+    #[test]
+    fn devolucion_no_puede_superar_lo_vendido_entre_varias_llamadas() {
+        let (ventas, productos) = setup();
+        let p1 = crear_producto(&productos, 1);
+        let venta = ventas
+            .crear_venta_transaccional(&nueva_venta(vec![VentaItem {
+                producto_id: p1.id,
+                cantidad: 2,
+                precio_unitario: 5000,
+            }]))
+            .unwrap();
+
+        ventas
+            .crear_devolucion(
+                venta.id,
+                &[VentaItem {
+                    producto_id: p1.id,
+                    cantidad: 2,
+                    precio_unitario: 5000,
+                }],
+                None,
+            )
+            .unwrap();
+
+        let error = ventas
+            .crear_devolucion(
+                venta.id,
+                &[VentaItem {
+                    producto_id: p1.id,
+                    cantidad: 1,
+                    precio_unitario: 5000,
+                }],
+                None,
+            )
+            .unwrap_err();
+        assert!(error.to_string().contains("ya devueltas 2"));
+        assert_eq!(productos.buscar_por_id(p1.id).unwrap().unwrap().stock, 10);
+        assert_eq!(ventas.listar_devoluciones().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn devolucion_rechaza_cantidades_duplicadas_en_la_misma_llamada() {
+        let (ventas, productos) = setup();
+        let p1 = crear_producto(&productos, 1);
+        let venta = ventas
+            .crear_venta_transaccional(&nueva_venta(vec![VentaItem {
+                producto_id: p1.id,
+                cantidad: 2,
+                precio_unitario: 5000,
+            }]))
+            .unwrap();
+
+        let error = ventas
+            .crear_devolucion(
+                venta.id,
+                &[
+                    VentaItem { producto_id: p1.id, cantidad: 2, precio_unitario: 5000 },
+                    VentaItem { producto_id: p1.id, cantidad: 2, precio_unitario: 5000 },
+                ],
+                None,
+            )
+            .unwrap_err();
+        assert!(error.to_string().contains("No se puede devolver 4 unidades"));
+        assert_eq!(productos.buscar_por_id(p1.id).unwrap().unwrap().stock, 8);
+        assert!(ventas.listar_devoluciones().unwrap().is_empty());
+    }
+
+    #[test]
+    fn devolucion_usa_precio_original_y_reparte_lineas_repetidas() {
+        let (ventas, productos) = setup();
+        let p1 = crear_producto(&productos, 1);
+        let venta = ventas
+            .crear_venta_transaccional(&nueva_venta(vec![
+                VentaItem { producto_id: p1.id, cantidad: 1, precio_unitario: 1000 },
+                VentaItem { producto_id: p1.id, cantidad: 1, precio_unitario: 2000 },
+            ]))
+            .unwrap();
+
+        for precio_del_cliente in [999_999, 1] {
+            ventas
+                .crear_devolucion(
+                    venta.id,
+                    &[VentaItem {
+                        producto_id: p1.id,
+                        cantidad: 1,
+                        precio_unitario: precio_del_cliente,
+                    }],
+                    None,
+                )
+                .unwrap();
+        }
+        let error = ventas
+            .crear_devolucion(
+                venta.id,
+                &[VentaItem {
+                    producto_id: p1.id,
+                    cantidad: 1,
+                    precio_unitario: 1000,
+                }],
+                None,
+            )
+            .unwrap_err();
+        assert!(error.to_string().contains("ya devueltas 2"));
+
+        let mut precios: Vec<i64> = ventas
+            .listar_devoluciones()
+            .unwrap()
+            .iter()
+            .flat_map(|d| d.items.iter().map(|i| i.precio_unitario))
+            .collect();
+        precios.sort_unstable();
+        assert_eq!(precios, vec![1000, 2000]);
+        assert_eq!(productos.buscar_por_id(p1.id).unwrap().unwrap().stock, 10);
     }
 
     #[test]

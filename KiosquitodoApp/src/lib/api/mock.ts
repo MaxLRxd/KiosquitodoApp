@@ -4,18 +4,34 @@ import type {
 	ConfiguracionApp,
 	CierrePersistido,
 	DevolucionRegistrada,
+	Egreso,
 	EstadoActualizacion,
 	InfoActualizacion,
 	ItemVenta,
 	MedioPago,
 	MpPago,
+	NuevoEgreso,
 	NuevoProducto,
 	NuevaVenta,
 	Producto,
+	Reposicion,
+	ReposicionStock,
+	ResultadoReposicion,
+	ResultadoReversionReposicion,
 	ResumenCierre,
+	ResumenFinanzas,
 	RutasApp,
+	SaldoPeriodo,
+	TipoPeriodo,
 	Venta
 } from '$lib/types';
+import { formatearPesos } from '$lib/utils/moneda';
+import {
+	parsearFechaLocal,
+	rangoPeriodo,
+	sumarPeriodo,
+	validarFechaIso
+} from '$lib/utils/periodos';
 
 /** Mismo mensaje que `CierreService::MENSAJE_CAJA_CERRADA` en Rust. */
 export const MENSAJE_CAJA_CERRADA =
@@ -73,11 +89,16 @@ export interface TiendaMock {
 	pagosMp: MpPago[];
 	cierres: CierrePersistido[];
 	devoluciones: DevolucionRegistrada[];
+	egresos: Egreso[];
+	reposiciones: Reposicion[];
+	saldos: SaldoPeriodo[];
 	proximoIdProducto: number;
 	proximoIdCategoria: number;
 	proximoIdVenta: number;
 	proximoIdCierre: number;
 	proximoIdDevolucion: number;
+	proximoIdEgreso: number;
+	proximoIdMovimiento: number;
 }
 
 export function crearTienda(): TiendaMock {
@@ -133,11 +154,16 @@ export function crearTienda(): TiendaMock {
 		pagosMp: [],
 		cierres: [],
 		devoluciones: [],
+		egresos: [],
+		reposiciones: [],
+		saldos: [],
 		proximoIdProducto: 5,
 		proximoIdCategoria: 4,
 		proximoIdVenta: 1,
 		proximoIdCierre: 1,
-		proximoIdDevolucion: 1
+		proximoIdDevolucion: 1,
+		proximoIdEgreso: 1,
+		proximoIdMovimiento: 1
 	};
 }
 
@@ -289,11 +315,16 @@ export function reiniciarTiendaMock(): void {
 	tiendaMock.pagosMp = fresca.pagosMp;
 	tiendaMock.cierres = fresca.cierres;
 	tiendaMock.devoluciones = fresca.devoluciones;
+	tiendaMock.egresos = fresca.egresos;
+	tiendaMock.reposiciones = fresca.reposiciones;
+	tiendaMock.saldos = fresca.saldos;
 	tiendaMock.proximoIdProducto = fresca.proximoIdProducto;
 	tiendaMock.proximoIdCategoria = fresca.proximoIdCategoria;
 	tiendaMock.proximoIdVenta = fresca.proximoIdVenta;
 	tiendaMock.proximoIdCierre = fresca.proximoIdCierre;
 	tiendaMock.proximoIdDevolucion = fresca.proximoIdDevolucion;
+	tiendaMock.proximoIdEgreso = fresca.proximoIdEgreso;
+	tiendaMock.proximoIdMovimiento = fresca.proximoIdMovimiento;
 	configuracionMock = configuracionPorDefecto();
 	pinMock = null;
 	tokenMpMock = null;
@@ -425,6 +456,12 @@ export function mockAjustarStock(
 ): void {
 	if (stockNuevo < 0) throw new Error('El nuevo stock no puede ser negativo');
 	if (motivo.trim() === '') throw new Error('Debe indicar un motivo para el ajuste de stock');
+	const motivoNormalizado = motivo.trim().toLowerCase();
+	if (motivoNormalizado === 'reposicion' || motivoNormalizado === 'reposición') {
+		throw new Error(
+			'Para reponer stock usá el botón «Reponer»: registra el movimiento y el egreso automático.'
+		);
+	}
 	const producto = tiendaMock.productos.find((p) => p.id === id);
 	if (!producto) throw new Error('El producto no existe');
 	producto.stock = stockNuevo;
@@ -532,15 +569,7 @@ export function mockRegistrarVenta(nueva: NuevaVenta): Venta {
 
 /** Valida fecha `YYYY-MM-DD`; devuelve el mensaje de error o `null`. */
 export function validarFecha(fecha: string): string | null {
-	const f = fecha.trim();
-	const valida =
-		f.length === 10 &&
-		f[4] === '-' &&
-		f[7] === '-' &&
-		/^\d{4}$/.test(f.slice(0, 4)) &&
-		/^\d{2}$/.test(f.slice(5, 7)) &&
-		/^\d{2}$/.test(f.slice(8, 10));
-	return valida ? null : 'La fecha debe tener formato YYYY-MM-DD';
+	return validarFechaIso(fecha);
 }
 
 /**
@@ -752,6 +781,452 @@ export function mockListarDevoluciones(): DevolucionRegistrada[] {
 	return [...tiendaMock.devoluciones].sort((a, b) => b.fecha.localeCompare(a.fecha));
 }
 
+// ── Finanzas de caja (espejo de application/finanzas_service.rs) ──────────
+
+function rangoDePeriodo(tipo: TipoPeriodo, referencia: string): { inicio: string; fin: string } {
+	const error = validarFecha(referencia);
+	if (error) throw new Error(error);
+	return rangoPeriodo(tipo, parsearFechaLocal(referencia.trim()));
+}
+
+function prioridadTipo(tipo: TipoPeriodo): number {
+	switch (tipo) {
+		case 'dia':
+			return 1;
+		case 'semana':
+			return 2;
+		case 'mes':
+			return 3;
+		case 'trimestre':
+			return 4;
+		case 'cuatrimestre':
+			return 5;
+	}
+	return 99;
+}
+
+interface TotalesRango {
+	cantidadVentas: number;
+	ventasEfectivo: number;
+	ventasMp: number;
+	devolucionesEfectivo: number;
+	devolucionesMp: number;
+	egresosEfectivo: number;
+	egresosMp: number;
+	cantidadEgresos: number;
+	mpAcreditado: number;
+	comisionesMp: number;
+}
+
+function totalesDelRango(desde: string, hasta: string): TotalesRango {
+	const ventas = tiendaMock.ventas.filter((v) => {
+		const dia = v.hora.slice(0, 10);
+		return dia >= desde && dia <= hasta;
+	});
+	const devoluciones = tiendaMock.devoluciones.filter((d) => {
+		const dia = d.fecha.slice(0, 10);
+		return dia >= desde && dia <= hasta;
+	});
+	const egresos = tiendaMock.egresos.filter((e) => e.fecha >= desde && e.fecha <= hasta);
+
+	const sumaDevuelto = (medio: string) =>
+		devoluciones
+			.filter((d) => d.medio_reintegro === medio)
+			.flatMap((d) => d.items)
+			.reduce((acc, it) => acc + it.cantidad * it.precio_unitario, 0);
+
+	let mpAcreditado = 0;
+	let comisionesMp = 0;
+	for (const v of ventas) {
+		if (v.medio_pago !== 'mercado_pago' && v.medio_pago !== 'mixto') continue;
+		const pago = tiendaMock.pagosMp.find(
+			(p) => p.venta_id === v.id && p.conciliado === true
+		);
+		if (pago) {
+			const neto = pago.monto_neto ?? pago.monto;
+			mpAcreditado += neto;
+			comisionesMp += Math.max(0, pago.monto - neto);
+		} else {
+			mpAcreditado += v.monto_mp;
+		}
+	}
+
+	return {
+		cantidadVentas: ventas.length,
+		ventasEfectivo: ventas.reduce((acc, v) => acc + v.monto_efectivo, 0),
+		ventasMp: ventas.reduce((acc, v) => acc + v.monto_mp, 0),
+		devolucionesEfectivo: sumaDevuelto('efectivo'),
+		devolucionesMp: sumaDevuelto('mercado_pago'),
+		egresosEfectivo: egresos
+			.filter((e) => e.medio === 'efectivo')
+			.reduce((acc, e) => acc + e.monto, 0),
+		egresosMp: egresos
+			.filter((e) => e.medio === 'mercado_pago')
+			.reduce((acc, e) => acc + e.monto, 0),
+		cantidadEgresos: egresos.length,
+		mpAcreditado,
+		comisionesMp
+	};
+}
+
+/**
+ * Saldo del período: usa el guardado explícitamente o, si no existe, lo hereda
+ * del último saldo registrado (mismo criterio que `FinanzasService` en Rust).
+ */
+function saldoParaPeriodo(
+	tipo: TipoPeriodo,
+	inicio: string
+): { saldo: SaldoPeriodo; automatico: boolean } {
+	const exacto = tiendaMock.saldos.find((s) => s.tipo === tipo && s.inicio === inicio);
+	if (exacto) return { saldo: { ...exacto }, automatico: false };
+
+	const candidatos = tiendaMock.saldos.filter((s) => s.inicio <= inicio);
+	if (candidatos.length === 0) {
+		return {
+			saldo: {
+				tipo,
+				inicio,
+				efectivo_inicial: 0,
+				mp_inicial: 0,
+				efectivo_real: null,
+				mp_real: null,
+				notas: null
+			},
+			automatico: false
+		};
+	}
+
+	candidatos.sort(
+		(a, b) =>
+			b.inicio.localeCompare(a.inicio) || prioridadTipo(a.tipo) - prioridadTipo(b.tipo)
+	);
+	const anterior = candidatos[0];
+	const rangoAnterior = rangoDePeriodo(anterior.tipo, anterior.inicio);
+	const finAnterior = parsearFechaLocal(rangoAnterior.fin);
+	const inicioObjetivo = parsearFechaLocal(inicio);
+
+	let baseEfectivo = anterior.efectivo_inicial;
+	let baseMp = anterior.mp_inicial;
+	let desde = rangoAnterior.inicio;
+
+	if (
+		finAnterior < inicioObjetivo &&
+		anterior.efectivo_real !== null &&
+		anterior.mp_real !== null
+	) {
+		baseEfectivo = anterior.efectivo_real;
+		baseMp = anterior.mp_real;
+		desde = sumarPeriodo('dia', rangoAnterior.fin, 1);
+	}
+
+	const hasta = sumarPeriodo('dia', inicio, -1);
+	const movimientos =
+		desde <= hasta
+			? totalesDelRango(desde, hasta)
+			: {
+					cantidadVentas: 0,
+					ventasEfectivo: 0,
+					ventasMp: 0,
+					devolucionesEfectivo: 0,
+					devolucionesMp: 0,
+					egresosEfectivo: 0,
+					egresosMp: 0,
+					cantidadEgresos: 0,
+					mpAcreditado: 0,
+					comisionesMp: 0
+				};
+
+	return {
+		saldo: {
+			tipo,
+			inicio,
+			efectivo_inicial:
+				baseEfectivo +
+				movimientos.ventasEfectivo -
+				movimientos.devolucionesEfectivo -
+				movimientos.egresosEfectivo,
+			mp_inicial:
+				baseMp +
+				movimientos.mpAcreditado -
+				movimientos.devolucionesMp -
+				movimientos.egresosMp,
+			efectivo_real: null,
+			mp_real: null,
+			notas: null
+		},
+		automatico: true
+	};
+}
+
+/** `resumen_finanzas(tipo, referencia)`: calculado vs real del período. */
+export function mockResumenFinanzas(tipo: TipoPeriodo, referencia: string): ResumenFinanzas {
+	const { inicio, fin } = rangoDePeriodo(tipo, referencia);
+	const { saldo, automatico } = saldoParaPeriodo(tipo, inicio);
+	const totales = totalesDelRango(inicio, fin);
+
+	const efectivoCalculado =
+		saldo.efectivo_inicial +
+		totales.ventasEfectivo -
+		totales.devolucionesEfectivo -
+		totales.egresosEfectivo;
+	const mpCalculado =
+		saldo.mp_inicial +
+		totales.mpAcreditado -
+		totales.devolucionesMp -
+		totales.egresosMp;
+	const totalCalculado = efectivoCalculado + mpCalculado;
+
+	const totalReal =
+		saldo.efectivo_real !== null && saldo.mp_real !== null
+			? saldo.efectivo_real + saldo.mp_real
+			: null;
+	const diferenciaEfectivo =
+		saldo.efectivo_real !== null ? saldo.efectivo_real - efectivoCalculado : null;
+	const diferenciaMp = saldo.mp_real !== null ? saldo.mp_real - mpCalculado : null;
+	const diferenciaTotal =
+		diferenciaEfectivo !== null && diferenciaMp !== null
+			? diferenciaEfectivo + diferenciaMp
+			: null;
+
+	return {
+		tipo,
+		inicio,
+		fin,
+		efectivo_inicial: saldo.efectivo_inicial,
+		mp_inicial: saldo.mp_inicial,
+		ventas_efectivo: totales.ventasEfectivo,
+		ventas_mp: totales.ventasMp,
+		devoluciones_efectivo: totales.devolucionesEfectivo,
+		devoluciones_mp: totales.devolucionesMp,
+		egresos_efectivo: totales.egresosEfectivo,
+		egresos_mp: totales.egresosMp,
+		mp_acreditado: totales.mpAcreditado,
+		comisiones_mp: totales.comisionesMp,
+		efectivo_calculado: efectivoCalculado,
+		mp_calculado: mpCalculado,
+		total_calculado: totalCalculado,
+		efectivo_real: saldo.efectivo_real,
+		mp_real: saldo.mp_real,
+		total_real: totalReal,
+		diferencia_efectivo: diferenciaEfectivo,
+		diferencia_mp: diferenciaMp,
+		diferencia_total: diferenciaTotal,
+		cantidad_ventas: totales.cantidadVentas,
+		cantidad_egresos: totales.cantidadEgresos,
+		notas: saldo.notas,
+		inicial_automatico: automatico
+	};
+}
+
+/** `guardar_saldo_periodo(saldo)`: valida, normaliza el inicio y hace upsert. */
+export function mockGuardarSaldoPeriodo(saldo: SaldoPeriodo): SaldoPeriodo {
+	if (saldo.efectivo_inicial < 0 || saldo.mp_inicial < 0) {
+		throw new Error('El saldo inicial no puede ser negativo');
+	}
+	if ((saldo.efectivo_real ?? 0) < 0 || (saldo.mp_real ?? 0) < 0) {
+		throw new Error('El saldo real no puede ser negativo');
+	}
+	const { inicio } = rangoDePeriodo(saldo.tipo, saldo.inicio);
+	const normalizado: SaldoPeriodo = {
+		...saldo,
+		inicio,
+		notas: saldo.notas?.trim() || null
+	};
+	const indice = tiendaMock.saldos.findIndex(
+		(s) => s.tipo === normalizado.tipo && s.inicio === normalizado.inicio
+	);
+	if (indice === -1) tiendaMock.saldos = [...tiendaMock.saldos, normalizado];
+	else tiendaMock.saldos[indice] = normalizado;
+	return { ...normalizado };
+}
+
+/** `listar_egresos_periodo(tipo, referencia)`: más recientes primero. */
+export function mockListarEgresosPeriodo(tipo: TipoPeriodo, referencia: string): Egreso[] {
+	const { inicio, fin } = rangoDePeriodo(tipo, referencia);
+	return tiendaMock.egresos
+		.filter((e) => e.fecha >= inicio && e.fecha <= fin)
+		.sort((a, b) => b.fecha.localeCompare(a.fecha) || b.id - a.id);
+}
+
+/**
+ * `buscar_egreso_similar(monto, fecha, detalle)`: egreso parecido por monto
+ * (±3 días) o por detalle (±7 días). Devuelve el más cercano.
+ */
+export function mockBuscarEgresoSimilar(
+	monto: number,
+	fecha: string,
+	detalle = ''
+): Egreso | null {
+	const error = validarFecha(fecha);
+	if (error) throw new Error(error);
+	const objetivo = parsearFechaLocal(fecha.trim());
+	const detalleNormalizado = detalle.trim().toLocaleLowerCase();
+	const candidatos = tiendaMock.egresos
+		.map((egreso) => {
+			const dia = parsearFechaLocal(egreso.fecha);
+			const distancia = Math.abs(dia.getTime() - objetivo.getTime()) / 86_400_000;
+			const detalleExistente = egreso.detalle.trim().toLocaleLowerCase();
+			const mismoMonto =
+				Math.abs(egreso.monto - monto) <= Math.max(100, Math.round(monto * 0.1)) &&
+				distancia <= 3;
+			const mismoDetalle =
+				detalleNormalizado !== '' &&
+				detalleExistente !== '' &&
+				(detalleExistente.includes(detalleNormalizado) ||
+					detalleNormalizado.includes(detalleExistente)) &&
+				distancia <= 7;
+			return { egreso, distancia, coincide: mismoMonto || mismoDetalle };
+		})
+		.filter((c) => c.coincide)
+		.sort((a, b) => a.distancia - b.distancia || b.egreso.id - a.egreso.id);
+	return candidatos[0]?.egreso ?? null;
+}
+
+/** `crear_egreso(nuevo, permitir_duplicado)`: valida y avisa duplicados. */
+export function mockCrearEgreso(nuevo: NuevoEgreso, permitirDuplicado = false): Egreso {
+	if (nuevo.monto <= 0) throw new Error('El monto del egreso debe ser mayor a cero');
+	if (!nuevo.detalle.trim()) throw new Error('El detalle del egreso no puede estar vacío');
+	const error = validarFecha(nuevo.fecha);
+	if (error) throw new Error(error);
+	const fecha = nuevo.fecha.trim();
+
+	const identico = tiendaMock.egresos.some(
+		(e) =>
+			e.monto === nuevo.monto &&
+			e.fecha === fecha &&
+			e.detalle.trim() === nuevo.detalle.trim() &&
+			e.medio === nuevo.medio
+	);
+	if (identico) {
+		throw new Error(
+			`Ya existe un egreso idéntico registrado (${nuevo.detalle.trim()} del ${fecha} por ${formatearPesos(
+				nuevo.monto
+			)}). No se agregó para evitar duplicados.`
+		);
+	}
+
+	if (!permitirDuplicado) {
+		const similar = mockBuscarEgresoSimilar(nuevo.monto, fecha, nuevo.detalle);
+		if (similar) {
+			throw new Error(
+				`Posible duplicado: ya existe un egreso similar (${similar.detalle} del ${similar.fecha} por ${formatearPesos(
+					similar.monto
+				)}). Si es un gasto distinto, confirmá el duplicado.`
+			);
+		}
+	}
+
+	const egreso: Egreso = {
+		id: tiendaMock.proximoIdEgreso++,
+		fecha,
+		monto: nuevo.monto,
+		detalle: nuevo.detalle.trim(),
+		categoria: nuevo.categoria,
+		medio: nuevo.medio,
+		movimiento_stock_id: null,
+		creado_en: horaLocalIso()
+	};
+	tiendaMock.egresos = [...tiendaMock.egresos, egreso];
+	return egreso;
+}
+
+/** `eliminar_egreso(id)`: bloquea los automáticos y borra los manuales. */
+export function mockEliminarEgreso(id: number): void {
+	const egreso = tiendaMock.egresos.find((e) => e.id === id);
+	if (!egreso) throw new Error('El egreso no existe');
+	if (egreso.movimiento_stock_id !== null) {
+		throw new Error(
+			'Este egreso se generó al reponer stock y no se puede eliminar desde Finanzas. Revertí la reposición desde Inventario → Reposiciones recientes.'
+		);
+	}
+	tiendaMock.egresos = tiendaMock.egresos.filter((e) => e.id !== id);
+}
+
+/** `reponer_stock(datos)`: suma stock, actualiza costo y crea el egreso vinculado. */
+export function mockReponerStock(datos: ReposicionStock): ResultadoReposicion {
+	if (datos.cantidad <= 0) throw new Error('La cantidad a reponer debe ser mayor a cero');
+	if (datos.costo_unitario < 0) throw new Error('El costo unitario no puede ser negativo');
+	if (!datos.detalle.trim())
+		throw new Error('Indicá un detalle o proveedor para la reposición');
+	if (datos.costo_unitario === 0 && !datos.confirmar_sin_costo) {
+		throw new Error('Reposición sin costo: no se generará egreso. Confirmá para continuar.');
+	}
+	const error = validarFecha(datos.fecha);
+	if (error) throw new Error(error);
+
+	const producto = tiendaMock.productos.find((p) => p.id === datos.producto_id && p.activo);
+	if (!producto) throw new Error(`Producto ${datos.producto_id} no existe o está inactivo`);
+
+	producto.stock += datos.cantidad;
+	if (datos.costo_unitario > 0) producto.precio_costo = datos.costo_unitario;
+
+	const movimiento_stock_id = tiendaMock.proximoIdMovimiento++;
+	const monto = datos.cantidad * datos.costo_unitario;
+	let egreso: Egreso | null = null;
+
+	if (monto > 0) {
+		egreso = {
+			id: tiendaMock.proximoIdEgreso++,
+			fecha: datos.fecha.trim(),
+			monto,
+			detalle: datos.detalle.trim(),
+			categoria: 'proveedor',
+			medio: datos.medio,
+			movimiento_stock_id,
+			creado_en: horaLocalIso()
+		};
+		tiendaMock.egresos = [...tiendaMock.egresos, egreso];
+	}
+
+	const reposicion: Reposicion = {
+		movimiento_stock_id,
+		producto_id: datos.producto_id,
+		producto_nombre: producto.nombre,
+		cantidad: datos.cantidad,
+		costo_unitario: datos.costo_unitario,
+		detalle: datos.detalle.trim(),
+		fecha: datos.fecha.trim(),
+		medio: datos.medio,
+		operador: datos.operador?.trim() || null,
+		egreso_id: egreso?.id ?? null,
+		creado_en: horaLocalIso()
+	};
+	tiendaMock.reposiciones = [...tiendaMock.reposiciones, reposicion];
+
+	return { movimiento_stock_id, stock_nuevo: producto.stock, egreso };
+}
+
+export function mockListarReposiciones(limite = 50): Reposicion[] {
+	const tope = Number.isInteger(limite) && limite > 0 ? Math.min(limite, 500) : 50;
+	return tiendaMock.reposiciones.slice(-tope).reverse();
+}
+
+export function mockRevertirReposicion(
+	movimientoStockId: number
+): ResultadoReversionReposicion {
+	const indice = tiendaMock.reposiciones.findIndex(
+		(r) => r.movimiento_stock_id === movimientoStockId
+	);
+	if (indice < 0) throw new Error('La reposición no existe');
+	const reposicion = tiendaMock.reposiciones[indice];
+	const producto = tiendaMock.productos.find((p) => p.id === reposicion.producto_id);
+	if (!producto) throw new Error('La reposición no existe');
+	if (producto.stock < reposicion.cantidad) {
+		throw new Error(
+			`No se puede revertir: el stock actual (${producto.stock}) es menor a las ${reposicion.cantidad} unidades repuestas`
+		);
+	}
+
+	producto.stock -= reposicion.cantidad;
+	tiendaMock.egresos = tiendaMock.egresos.filter((e) => e.id !== reposicion.egreso_id);
+	tiendaMock.reposiciones = tiendaMock.reposiciones.filter((_, i) => i !== indice);
+	return {
+		movimiento_stock_id: movimientoStockId,
+		stock_nuevo: producto.stock,
+		egreso_eliminado: reposicion.egreso_id !== null
+	};
+}
+
 /** `obtener_rutas()`: rutas de demostración cuando no hay runtime Tauri. */
 export function mockObtenerRutas(): RutasApp {
 	return {
@@ -868,6 +1343,42 @@ export function ejecutarMock<T>(comando: string, args: Record<string, unknown> =
 			return Promise.resolve(mockBuscarActualizacion() as T);
 		case 'instalar_actualizacion':
 			return Promise.resolve(mockInstalarActualizacion() as T);
+		case 'resumen_finanzas':
+			return Promise.resolve(
+				mockResumenFinanzas(args.tipo as TipoPeriodo, args.referencia as string) as T
+			);
+		case 'guardar_saldo_periodo':
+			return Promise.resolve(mockGuardarSaldoPeriodo(args.saldo as SaldoPeriodo) as T);
+		case 'listar_egresos_periodo':
+			return Promise.resolve(
+				mockListarEgresosPeriodo(args.tipo as TipoPeriodo, args.referencia as string) as T
+			);
+		case 'crear_egreso':
+			return Promise.resolve(
+				mockCrearEgreso(
+					args.nuevo as NuevoEgreso,
+					(args.permitir_duplicado as boolean | undefined) ?? false
+				) as T
+			);
+		case 'eliminar_egreso':
+			mockEliminarEgreso(args.id as number);
+			return Promise.resolve(undefined as T);
+		case 'buscar_egreso_similar':
+			return Promise.resolve(
+				mockBuscarEgresoSimilar(
+					args.monto as number,
+					args.fecha as string,
+					(args.detalle as string | undefined) ?? ''
+				) as T
+			);
+		case 'reponer_stock':
+			return Promise.resolve(mockReponerStock(args.datos as ReposicionStock) as T);
+		case 'listar_reposiciones':
+			return Promise.resolve(mockListarReposiciones(args.limite as number | undefined) as T);
+		case 'revertir_reposicion':
+			return Promise.resolve(
+				mockRevertirReposicion(args.movimiento_stock_id as number) as T
+			);
 		default:
 			return Promise.reject(new Error(`Comando sin implementación en el mock: ${comando}`));
 	}

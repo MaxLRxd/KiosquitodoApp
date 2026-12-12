@@ -5,6 +5,9 @@
 
 use std::fmt;
 
+pub const MENSAJE_TOKEN_MP_INVALIDO: &str =
+    "Token de Mercado Pago inválido o revocado. Reemplazalo para reanudar la sincronización.";
+
 /// Error tipado de la aplicación. Cada variante encapsula un dominio de error
 /// distinto, manteniendo la trazabilidad sin perder información.
 #[derive(Debug)]
@@ -15,6 +18,8 @@ pub enum AppError {
     Io(std::io::Error),
     /// Error de HTTP / red (reqwest)
     Http(reqwest::Error),
+    /// Token de Mercado Pago rechazado por la API (401)
+    MpTokenInvalido,
     /// Error de keyring (credential store del SO)
     Keyring(keyring::Error),
     /// Error de serialización JSON
@@ -33,6 +38,7 @@ impl fmt::Display for AppError {
             Self::Db(e) => write!(f, "Error de base de datos: {e}"),
             Self::Io(e) => write!(f, "Error de E/S: {e}"),
             Self::Http(e) => write!(f, "Error de red: {e}"),
+            Self::MpTokenInvalido => write!(f, "{MENSAJE_TOKEN_MP_INVALIDO}"),
             Self::Keyring(e) => write!(f, "Error de credenciales: {e}"),
             Self::Json(e) => write!(f, "Error de serialización: {e}"),
             Self::Negocio(msg) => write!(f, "Regla de negocio: {msg}"),
@@ -133,6 +139,6 @@ mod tests {
     #[test]
     fn app_result_ok() {
         let result: AppResult<i32> = Ok(42);
-        assert_eq!(result.unwrap(), 42);
+        assert!(matches!(result, Ok(42)));
     }
 }

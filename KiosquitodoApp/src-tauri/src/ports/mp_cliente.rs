@@ -12,6 +12,12 @@ use crate::errors::AppResult;
 /// `2026-09-07T10:30:00.000-03:00`). El cliente filtra `approved` +
 /// `accredited`, pagina automáticamente y convierte a centavos.
 pub trait MpCliente: Send + Sync {
+    /// Verifica el token con un request liviano antes de persistirlo.
+    fn validar_token(
+        &self,
+        access_token: &str,
+    ) -> impl std::future::Future<Output = AppResult<()>> + Send;
+
     /// Trae todos los pagos elegibles en el rango, paginando internamente.
     fn buscar_pagos(
         &self,

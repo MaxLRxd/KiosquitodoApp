@@ -3,7 +3,10 @@
 use crate::application::cierre_service::CierreService;
 use crate::application::venta_service::VentaService;
 use crate::domain::venta::{DevolucionRegistrada, NuevaVenta, Venta, VentaItem};
-use crate::infrastructure::db::{DbConn, repos::{CierreSqlite, VentaSqlite, ProductoSqlite}};
+use crate::infrastructure::db::{
+    repos::{CierreSqlite, ProductoSqlite, VentaSqlite},
+    DbConn,
+};
 use crate::ports::venta_repo::VentaRepo;
 use tauri::State;
 
@@ -43,10 +46,7 @@ pub fn obtener_venta(db: State<'_, DbConn>, id: i64) -> Result<Option<Venta>, St
 
 /// Lista las ventas de un día (`YYYY-MM-DD`).
 #[tauri::command]
-pub fn listar_ventas_dia(
-    db: State<'_, DbConn>,
-    fecha: String,
-) -> Result<Vec<Venta>, String> {
+pub fn listar_ventas_dia(db: State<'_, DbConn>, fecha: String) -> Result<Vec<Venta>, String> {
     let venta_repo = VentaSqlite::new(db.inner().clone());
     let producto_repo = ProductoSqlite::new(db.inner().clone());
     VentaService::new(venta_repo, producto_repo)

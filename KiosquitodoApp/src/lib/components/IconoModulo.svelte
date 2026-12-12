@@ -31,6 +31,9 @@
 	{:else if ruta === '/devoluciones'}
 		<path d="M9 15 4.5 10.5 9 6" />
 		<path d="M4.5 10.5H15a4.5 4.5 0 0 1 0 9h-3" />
+	{:else if ruta === '/finanzas'}
+		<path d="M3.75 19.5h16.5" />
+		<path d="M6.75 16.5v-4.5M12 16.5V7.5M17.25 16.5v-7.5" />
 	{:else}
 		<circle cx="12" cy="12" r="8.25" />
 	{/if}

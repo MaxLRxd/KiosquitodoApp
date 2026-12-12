@@ -90,6 +90,12 @@ impl<R: ProductoRepo> ProductoService<R> {
                 "Debe indicar un motivo para el ajuste de stock",
             ));
         }
+        let motivo_normalizado = motivo.trim().to_lowercase();
+        if motivo_normalizado == "reposicion" || motivo_normalizado == "reposición" {
+            return Err(AppError::negocio(
+                "Para reponer stock usá el botón «Reponer»: registra el movimiento y el egreso automático.",
+            ));
+        }
         match self.repo.buscar_por_id(id)? {
             Some(_) => self.repo.ajustar_stock(id, stock_nuevo, motivo, operador),
             None => Err(AppError::negocio("El producto no existe")),
@@ -437,6 +443,9 @@ mod tests {
 
         assert!(svc.ajustar_stock(creado.id, -1, "recuento", None).is_err());
         assert!(svc.ajustar_stock(creado.id, 10, "  ", None).is_err());
+        assert!(svc
+            .ajustar_stock(creado.id, 10, "reposicion", None)
+            .is_err());
         assert!(svc.ajustar_stock(999, 10, "recuento", None).is_err());
     }
 }

@@ -158,6 +158,10 @@ mod tests {
     }
 
     impl MpCliente for MockMp {
+        async fn validar_token(&self, _access_token: &str) -> AppResult<()> {
+            Ok(())
+        }
+
         fn buscar_pagos(
             &self,
             _access_token: &str,
@@ -210,6 +214,7 @@ mod tests {
             let mut pagos = self.pagos.lock().unwrap();
             if let Some(p) = pagos.iter_mut().find(|p| p.mp_id == mp_id) {
                 p.venta_id = Some(venta_id);
+                p.conciliado = true;
                 Ok(())
             } else {
                 Err(AppError::negocio("El pago no existe"))
@@ -294,12 +299,14 @@ mod tests {
             mp_id: mp_id.to_string(),
             fecha_aprobacion: Some("2026-09-10T10:30:00.000-03:00".to_string()),
             monto,
+            monto_neto: Some(monto),
             descripcion: None,
             venta_id,
+            conciliado: venta_id.is_some(),
         }
     }
 
-    fn service<'a>(
+    fn service(
         mp: MockMp,
         pagos: MockPagos,
         ventas: MockVentas,

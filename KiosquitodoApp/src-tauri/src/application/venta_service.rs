@@ -63,7 +63,7 @@ impl<V: VentaRepo, P: ProductoRepo> VentaService<V, P> {
         items: &[VentaItem],
         motivo: Option<&str>,
     ) -> AppResult<()> {
-        if !matches!(self.venta_repo.obtener_venta(venta_id)?, Some(_)) {
+        if self.venta_repo.obtener_venta(venta_id)?.is_none() {
             return Err(AppError::negocio("La venta no existe"));
         }
         if items.is_empty() {

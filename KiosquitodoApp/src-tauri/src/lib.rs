@@ -6,9 +6,12 @@ pub mod infrastructure;
 pub mod ports;
 
 use application::config_service::ConfigService;
-use infrastructure::api::{caja_cmd, config_cmd, producto_cmd, updater_cmd, venta_cmd};
+use infrastructure::api::{
+    caja_cmd, config_cmd, finanzas_cmd, producto_cmd, updater_cmd, venta_cmd,
+};
 use infrastructure::db::repos::ConfigSqlite;
 use infrastructure::db::DbConn;
+use infrastructure::mercadopago::client::MpApiCliente;
 use infrastructure::system::backup;
 use std::path::Path;
 use tauri::Manager;
@@ -21,8 +24,8 @@ pub fn run() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
         ))
-        // Registrado con pubkey embebida pero sin `endpoints`: no se llama a
-        // `check()`, así que el arranque no depende de un servidor de actualizaciones.
+        // El endpoint se configura desde las preferencias (no acá): la pubkey
+        // embebida valida la firma del instalador descargado.
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let cfg = config::AppConfig::resolver()
@@ -52,6 +55,10 @@ pub fn run() {
             }
 
             app.manage(db);
+
+            let mp_cliente = MpApiCliente::nuevo()
+                .map_err(|e| Box::<dyn std::error::Error>::from(e.to_string()))?;
+            app.manage(mp_cliente);
 
             log::info!("App iniciada. BD: {}", cfg.db_path.display());
 
@@ -97,6 +104,15 @@ pub fn run() {
             updater_cmd::estado_actualizacion,
             updater_cmd::buscar_actualizacion,
             updater_cmd::instalar_actualizacion,
+            finanzas_cmd::resumen_finanzas,
+            finanzas_cmd::guardar_saldo_periodo,
+            finanzas_cmd::listar_egresos_periodo,
+            finanzas_cmd::crear_egreso,
+            finanzas_cmd::eliminar_egreso,
+            finanzas_cmd::buscar_egreso_similar,
+            finanzas_cmd::reponer_stock,
+            finanzas_cmd::listar_reposiciones,
+            finanzas_cmd::revertir_reposicion,
         ])
         .run(tauri::generate_context!())
         .expect("error al iniciar la aplicación Tauri");

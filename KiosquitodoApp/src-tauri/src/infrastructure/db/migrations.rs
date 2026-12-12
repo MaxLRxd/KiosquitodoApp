@@ -15,7 +15,10 @@ pub enum MigrationError {
     #[error("error de base de datos: {0}")]
     Db(#[from] rusqlite::Error),
     #[error("migración {version} falló: {source}")]
-    Failed { version: i32, source: rusqlite::Error },
+    Failed {
+        version: i32,
+        source: rusqlite::Error,
+    },
     #[error("no se pudo crear el backup previo: {0}")]
     Backup(rusqlite::Error),
 }
@@ -30,6 +33,8 @@ impl From<MigrationError> for crate::errors::AppError {
 /// publicadas**: agregar una nueva al final.
 const MIGRATIONS: &[(i32, &str)] = &[
     (1, include_str!("migrations/001_schema.sql")),
+    (2, include_str!("migrations/002_finanzas.sql")),
+    (3, include_str!("migrations/003_reversiones_reposicion.sql")),
 ];
 
 /// Aplica las migraciones pendientes. Idempotente.
@@ -46,10 +51,16 @@ pub fn ejecutar_migraciones(conn: &mut Connection, db_path: &Path) -> Result<(),
     )?;
 
     // Sin unwrap_or: si falla la lectura, el error sube.
-    let version_actual: i32 =
-        conn.query_row("SELECT COALESCE(MAX(version), 0) FROM schema_version", [], |r| r.get(0))?;
+    let version_actual: i32 = conn.query_row(
+        "SELECT COALESCE(MAX(version), 0) FROM schema_version",
+        [],
+        |r| r.get(0),
+    )?;
 
-    let pendientes: Vec<_> = MIGRATIONS.iter().filter(|(v, _)| *v > version_actual).collect();
+    let pendientes: Vec<_> = MIGRATIONS
+        .iter()
+        .filter(|(v, _)| *v > version_actual)
+        .collect();
     if pendientes.is_empty() {
         return Ok(());
     }
@@ -66,8 +77,14 @@ pub fn ejecutar_migraciones(conn: &mut Connection, db_path: &Path) -> Result<(),
         // Una transacción por migración: DDL + registro de versión son atómicos.
         let tx = conn.transaction()?;
         tx.execute_batch(sql)
-            .map_err(|source| MigrationError::Failed { version: *version, source })?;
-        tx.execute("INSERT INTO schema_version (version) VALUES (?1)", [*version])?;
+            .map_err(|source| MigrationError::Failed {
+                version: *version,
+                source,
+            })?;
+        tx.execute(
+            "INSERT INTO schema_version (version) VALUES (?1)",
+            [*version],
+        )?;
         tx.commit()?;
     }
     Ok(())
@@ -131,6 +148,8 @@ mod tests {
             "mp_pagos",
             "configuracion",
             "movimientos_stock",
+            "egresos",
+            "saldos_periodo",
         ] {
             assert!(
                 tablas_totales.contains(&esperada.to_string()),
@@ -141,7 +160,7 @@ mod tests {
         let version: i32 = conn
             .query_row("SELECT MAX(version) FROM schema_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 1);
+        assert_eq!(version, 3);
     }
 
     #[test]
@@ -153,7 +172,10 @@ mod tests {
         let filas: i64 = conn
             .query_row("SELECT COUNT(*) FROM schema_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(filas, 1, "no debe volver a registrar la migración 1");
+        assert_eq!(
+            filas, 3,
+            "no debe volver a registrar las migraciones aplicadas"
+        );
     }
 
     #[test]
@@ -187,6 +209,9 @@ mod tests {
         let hora: String = conn
             .query_row("SELECT hora FROM ventas", [], |r| r.get(0))
             .unwrap();
-        assert!(hora.ends_with('Z'), "hora debe guardarse en UTC (sufijo Z): {hora}");
+        assert!(
+            hora.ends_with('Z'),
+            "hora debe guardarse en UTC (sufijo Z): {hora}"
+        );
     }
 }

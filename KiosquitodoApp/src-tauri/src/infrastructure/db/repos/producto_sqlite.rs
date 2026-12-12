@@ -21,7 +21,8 @@ fn fila_a_producto(row: &Row) -> rusqlite::Result<Producto> {
     })
 }
 
-const COLUMNAS_PRODUCTO: &str = "id, nombre, barcode, precio_venta, precio_costo, stock, stock_minimo, activo, categoria_id";
+const COLUMNAS_PRODUCTO: &str =
+    "id, nombre, barcode, precio_venta, precio_costo, stock, stock_minimo, activo, categoria_id";
 
 /// Normaliza el motivo (texto libre) que envía la UI a uno de los valores
 /// permitidos por el `CHECK` de `movimientos_stock.tipo`. Si no coincide con
@@ -31,7 +32,9 @@ fn normalizar_tipo_movimiento(motivo: &str) -> &'static str {
         "venta" => "venta",
         "devolucion" | "devolución" => "devolucion",
         "reposicion" | "reposición" => "reposicion",
-        "recuento" | "recuento fisico" | "recuento físico" | "recuento_fisico" => "recuento_fisico",
+        "recuento" | "recuento fisico" | "recuento físico" | "recuento_fisico" => {
+            "recuento_fisico"
+        }
         "rotura" => "rotura",
         "vencimiento" => "vencimiento",
         "error de carga" | "error carga" | "error_carga" => "error_carga",
@@ -129,9 +132,7 @@ impl ProductoRepo for ProductoSqlite {
             rusqlite::Error::SqliteFailure(e, _)
                 if e.code == rusqlite::ErrorCode::ConstraintViolation =>
             {
-                AppError::from(
-                    "Ya existe un producto con ese código de barras".to_string(),
-                )
+                AppError::from("Ya existe un producto con ese código de barras".to_string())
             }
             otros => AppError::from(otros),
         })?;
@@ -257,9 +258,7 @@ impl ProductoRepo for ProductoSqlite {
 impl CategoriaRepo for ProductoSqlite {
     fn listar_categorias(&self) -> AppResult<Vec<Categoria>> {
         let conn = self.db.conn.lock().expect("mutex de BD envenenado");
-        let mut stmt = conn.prepare(
-            "SELECT id, nombre, color FROM categorias ORDER BY nombre",
-        )?;
+        let mut stmt = conn.prepare("SELECT id, nombre, color FROM categorias ORDER BY nombre")?;
         let categorias = stmt
             .query_map([], |row| {
                 Ok(Categoria {
@@ -325,7 +324,9 @@ mod tests {
     #[test]
     fn crear_y_buscar_por_barcode() {
         let r = repo();
-        let creado = r.crear_producto(&nuevo("Coca 500ml", "7790001234567", 1800)).unwrap();
+        let creado = r
+            .crear_producto(&nuevo("Coca 500ml", "7790001234567", 1800))
+            .unwrap();
         assert!(creado.id > 0);
 
         let encontrado = r.buscar_por_barcode("7790001234567").unwrap().unwrap();
@@ -344,7 +345,9 @@ mod tests {
     #[test]
     fn buscar_por_id() {
         let r = repo();
-        let creado = r.crear_producto(&nuevo("Agua", "7790001234567", 1200)).unwrap();
+        let creado = r
+            .crear_producto(&nuevo("Agua", "7790001234567", 1200))
+            .unwrap();
         let encontrado = r.buscar_por_id(creado.id).unwrap().unwrap();
         assert_eq!(encontrado.nombre, "Agua");
     }
@@ -399,7 +402,9 @@ mod tests {
     #[test]
     fn eliminar_baja_logica() {
         let r = repo();
-        let creado = r.crear_producto(&nuevo("Snack", "7790001234567", 300)).unwrap();
+        let creado = r
+            .crear_producto(&nuevo("Snack", "7790001234567", 300))
+            .unwrap();
 
         r.eliminar_producto(creado.id).unwrap();
 
@@ -413,9 +418,12 @@ mod tests {
     #[test]
     fn ajustar_stock_registra_movimiento() {
         let r = repo();
-        let creado = r.crear_producto(&nuevo("Rotura", "7790001234567", 100)).unwrap();
+        let creado = r
+            .crear_producto(&nuevo("Rotura", "7790001234567", 100))
+            .unwrap();
 
-        r.ajustar_stock(creado.id, 6, "rotura", Some("operador")).unwrap();
+        r.ajustar_stock(creado.id, 6, "rotura", Some("operador"))
+            .unwrap();
 
         let p = r.buscar_por_id(creado.id).unwrap().unwrap();
         assert_eq!(p.stock, 6);
@@ -467,8 +475,12 @@ mod tests {
     #[test]
     fn costos_de_productos_devuelve_pares() {
         let r = repo();
-        let p1 = r.crear_producto(&nuevo("A", "7790001234511", 1000)).unwrap();
-        let p2 = r.crear_producto(&nuevo("B", "7790001234522", 2000)).unwrap();
+        let p1 = r
+            .crear_producto(&nuevo("A", "7790001234511", 1000))
+            .unwrap();
+        let p2 = r
+            .crear_producto(&nuevo("B", "7790001234522", 2000))
+            .unwrap();
 
         let costos = r.costos_de_productos(&[p1.id, p2.id]).unwrap();
         assert_eq!(costos.len(), 2);

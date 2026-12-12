@@ -1,18 +1,24 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import {
 		actualizarProducto,
 		ajustarStock,
+		buscarProductoPorBarcode,
 		crearCategoria,
 		crearProducto,
 		eliminarProducto,
 		listarCategorias,
-		listarProductos
+		listarProductos,
+		listarReposiciones,
+		reponerStock,
+		revertirReposicion
 	} from '$lib/api';
-	import { notificar } from '$lib/stores/app.svelte';
+	import { mensajeError, notificar } from '$lib/stores/app.svelte';
+	import { crearListenerEscaneo, esCodigoBarras } from '$lib/utils/scanner';
 	import { reproducirSonido } from '$lib/utils/sonido';
-	import { centavosDesdePesos, formatearPesos } from '$lib/utils/moneda';
-	import type { Categoria, Producto } from '$lib/types';
+	import { centavosDesdePesos, formatearPesos, parsearCentavos } from '$lib/utils/moneda';
+	import { fechaLocalIso } from '$lib/utils/periodos';
+	import type { Categoria, Producto, Reposicion } from '$lib/types';
 
 	const TAM_PAGINA = 20;
 	const TAM_FETCH = 1000;
@@ -44,6 +50,23 @@
 	let sMotivo = $state('');
 	let sOperador = $state('');
 
+	let modalReposicion = $state(false);
+	let reposicionProducto = $state<Producto | null>(null);
+	let rCantidad = $state('1');
+	let rCosto = $state('');
+	let rDetalle = $state('');
+	let rFecha = $state('');
+	let rMedio = $state<'efectivo' | 'mercado_pago'>('efectivo');
+	let rSinCosto = $state(false);
+	let reponiendo = $state(false);
+	let reposiciones = $state<Reposicion[]>([]);
+	let modalReposiciones = $state(false);
+	let revirtiendoId = $state<number | null>(null);
+
+	let codigoEscaneo = $state('');
+	let inputEscaneo = $state<HTMLInputElement | null>(null);
+	let secuenciaEscaneo = 0;
+
 	let paginas = $derived(Math.max(1, Math.ceil(productos.length / TAM_PAGINA)));
 	let paginados = $derived(productos.slice((pagina - 1) * TAM_PAGINA, pagina * TAM_PAGINA));
 
@@ -62,12 +85,6 @@
 		return categorias.find((c) => c.id === id)?.nombre ?? `#${id}`;
 	}
 
-	function barcodeValido(codigo: string): boolean {
-		const limpio = codigo.trim();
-		return (limpio.length === 8 || limpio.length === 12 || limpio.length === 13) &&
-			/^\d+$/.test(limpio);
-	}
-
 	async function cargar(): Promise<void> {
 		pagina = 1;
 		cargando = true;
@@ -76,6 +93,10 @@
 		} finally {
 			cargando = false;
 		}
+	}
+
+	async function cargarReposiciones(): Promise<void> {
+		reposiciones = await listarReposiciones(100);
 	}
 
 	function abrirNuevo(): void {
@@ -110,7 +131,7 @@
 			notificar('El nombre del producto no puede estar vacío', 'warn', true);
 			return;
 		}
-		if (!barcodeValido(fBarcode)) {
+		if (!esCodigoBarras(fBarcode)) {
 			notificar('El código de barras debe tener 8, 12 o 13 dígitos', 'warn', true);
 			return;
 		}
@@ -177,12 +198,71 @@
 		}
 	}
 
+	function enfocarEscaneo(): void {
+		void tick().then(() => inputEscaneo?.focus());
+	}
+
+	async function seleccionarProductoEscaneado(codigo: string): Promise<void> {
+		const secuencia = ++secuenciaEscaneo;
+		const limpio = codigo.trim();
+		if (!esCodigoBarras(limpio)) {
+			notificar(`Código de barras inválido: ${limpio}`, 'warn', true);
+			reproducirSonido('scan_error');
+			enfocarEscaneo();
+			return;
+		}
+		try {
+			const producto = await buscarProductoPorBarcode(limpio);
+			if (secuencia !== secuenciaEscaneo) return;
+			if (!producto) {
+				notificar(`Producto no encontrado: ${limpio}`, 'warn', true);
+				reproducirSonido('scan_error');
+				return;
+			}
+			reproducirSonido('scan_ok');
+			if (modalReposicion) abrirReposicion(producto);
+			else abrirAjuste(producto);
+		} catch (e) {
+			notificar(mensajeError(e), 'error', true);
+			reproducirSonido('scan_error');
+		} finally {
+			enfocarEscaneo();
+		}
+	}
+
+	async function manejarEnterEscaneo(): Promise<void> {
+		const codigo = codigoEscaneo.trim();
+		codigoEscaneo = '';
+		if (codigo === '') {
+			enfocarEscaneo();
+			return;
+		}
+		await seleccionarProductoEscaneado(codigo);
+	}
+
+	function manejarTeclasGlobal(evento: KeyboardEvent): void {
+		if (evento.defaultPrevented || evento.key !== 'Escape') return;
+		if (modalStock) {
+			modalStock = false;
+			evento.preventDefault();
+		} else if (modalReposicion) {
+			modalReposicion = false;
+			evento.preventDefault();
+		} else if (modalReposiciones) {
+			modalReposiciones = false;
+			evento.preventDefault();
+		}
+	}
+
 	function abrirAjuste(p: Producto): void {
+		modalReposicion = false;
 		stockProducto = p;
 		sNuevo = String(p.stock);
 		sMotivo = '';
 		sOperador = '';
+		codigoEscaneo = '';
 		modalStock = true;
+		enfocarEscaneo();
 	}
 
 	async function guardarAjuste(): Promise<void> {
@@ -209,6 +289,88 @@
 		}
 	}
 
+	function abrirReposicion(p: Producto): void {
+		modalStock = false;
+		reposicionProducto = p;
+		rCantidad = '1';
+		rCosto = p.precio_costo !== null ? aPesos(p.precio_costo) : '';
+		rDetalle = '';
+		rFecha = fechaLocalIso(new Date());
+		rMedio = 'efectivo';
+		rSinCosto = false;
+		codigoEscaneo = '';
+		modalReposicion = true;
+		enfocarEscaneo();
+	}
+
+	async function guardarReposicion(): Promise<void> {
+		if (!reposicionProducto || reponiendo) return;
+		const cantidad = Number(rCantidad);
+		if (!Number.isInteger(cantidad) || cantidad <= 0) {
+			notificar('La cantidad a reponer debe ser un entero mayor a cero', 'warn', true);
+			return;
+		}
+		if (rDetalle.trim() === '') {
+			notificar('Indicá un proveedor o detalle de la reposición', 'warn', true);
+			return;
+		}
+		const costo = rCosto.trim() === '' ? 0 : parsearCentavos(rCosto);
+		if (costo === null) {
+			notificar('El costo unitario debe ser un monto válido', 'warn', true);
+			return;
+		}
+		if (costo === 0 && !rSinCosto) {
+			notificar('Confirmá que esta reposición no genera egreso', 'warn', true);
+			return;
+		}
+		reponiendo = true;
+		try {
+			const resultado = await reponerStock({
+				producto_id: reposicionProducto.id,
+				cantidad,
+				costo_unitario: costo,
+				detalle: rDetalle.trim(),
+				fecha: rFecha,
+				medio: rMedio,
+				operador: null,
+				confirmar_sin_costo: costo === 0 && rSinCosto
+			});
+			notificar(
+				resultado.egreso
+					? `Stock repuesto (${resultado.stock_nuevo}). Egreso automático por ${formatearPesos(resultado.egreso.monto)}.`
+					: `Stock repuesto (${resultado.stock_nuevo}) sin egreso: costo 0.`,
+				'success'
+			);
+			modalReposicion = false;
+			await Promise.all([cargar(), cargarReposiciones()]);
+		} catch (e) {
+			notificar(e, 'error', true);
+		} finally {
+			reponiendo = false;
+		}
+	}
+
+	async function revertir(r: Reposicion): Promise<void> {
+		if (revirtiendoId !== null) return;
+		if (
+			!window.confirm(
+				`¿Revertir la reposición de ${r.cantidad} unidad(es) de «${r.producto_nombre}» del ${r.fecha}? Se descontará el stock y se eliminará su egreso automático.`
+			)
+		) {
+			return;
+		}
+		revirtiendoId = r.movimiento_stock_id;
+		try {
+			const resultado = await revertirReposicion(r.movimiento_stock_id);
+			notificar(`Reposición revertida. Stock actual: ${resultado.stock_nuevo}`, 'success');
+			await Promise.all([cargar(), cargarReposiciones()]);
+		} catch (e) {
+			notificar(e, 'error', true);
+		} finally {
+			revirtiendoId = null;
+		}
+	}
+
 	async function eliminar(p: Producto): Promise<void> {
 		const ok = window.confirm(`¿Dar de baja «${p.nombre}»? La venta conserva su historial.`);
 		if (!ok) return;
@@ -223,7 +385,16 @@
 
 	onMount(() => {
 		void cargar();
+		void cargarReposiciones();
 		void listarCategorias().then((c) => (categorias = c));
+		const offEscaneo = crearListenerEscaneo((codigo) => {
+			void seleccionarProductoEscaneado(codigo);
+		});
+		window.addEventListener('keydown', manejarTeclasGlobal);
+		return () => {
+			offEscaneo();
+			window.removeEventListener('keydown', manejarTeclasGlobal);
+		};
 	});
 </script>
 
@@ -238,6 +409,16 @@
 		</div>
 		<div class="flex items-center gap-2">
 			<span class="badge-neutral">{productos.length} producto(s)</span>
+			<button
+				type="button"
+				onclick={() => {
+					modalReposiciones = true;
+					void cargarReposiciones();
+				}}
+				class="btn-secondary"
+			>
+				Reposiciones
+			</button>
 			<button onclick={abrirNuevo} class="btn-primary">+ Nuevo producto</button>
 		</div>
 	</div>
@@ -324,6 +505,9 @@
 									<div class="flex gap-1.5">
 										<button onclick={() => abrirEditar(p)} class="btn-secondary btn-sm">
 											Editar
+										</button>
+										<button onclick={() => abrirReposicion(p)} class="btn-secondary btn-sm">
+											Reponer
 										</button>
 										<button onclick={() => abrirAjuste(p)} class="btn-secondary btn-sm">
 											Stock
@@ -488,10 +672,15 @@
 			class="absolute inset-0"
 			onclick={() => (modalStock = false)}
 		></button>
-		<div class="modal-panel max-w-sm">
+		<div
+			class="modal-panel max-w-sm"
+			role="dialog"
+			aria-modal="true"
+			aria-labelledby="titulo-ajuste-stock"
+		>
 			<div class="mb-4">
 				<p class="eyebrow">Auditoría</p>
-				<h2 class="modal-title mt-1">Ajustar stock</h2>
+				<h2 id="titulo-ajuste-stock" class="modal-title mt-1">Ajustar stock</h2>
 				{#if stockProducto}
 					<p class="mt-1 text-sm text-slate-500">
 						{stockProducto.nombre} · actual:
@@ -506,6 +695,26 @@
 				}}
 				class="space-y-4"
 			>
+				<label class="label">
+					Escanear código de barras
+					<input
+						bind:this={inputEscaneo}
+						bind:value={codigoEscaneo}
+						type="text"
+						inputmode="numeric"
+						placeholder="Lector USB o tipeado + Enter"
+						class="input"
+						onkeydown={(e) => {
+							if (e.key === 'Enter') {
+								e.preventDefault();
+								void manejarEnterEscaneo();
+							}
+						}}
+					/>
+				</label>
+				<p class="text-xs text-slate-500">
+					Escaneá para ajustar el stock de otro producto. El lector ya está enfocado.
+				</p>
 				<label class="label">
 					Stock nuevo *
 					<input bind:value={sNuevo} type="number" min="0" class="input" />
@@ -540,6 +749,190 @@
 					</button>
 				</div>
 			</form>
+		</div>
+	</div>
+{/if}
+
+{#if modalReposicion}
+	<div class="modal-overlay">
+		<button
+			type="button"
+			aria-label="Cerrar"
+			class="absolute inset-0"
+			onclick={() => (modalReposicion = false)}
+		></button>
+		<div
+			class="modal-panel max-w-md"
+			role="dialog"
+			aria-modal="true"
+			aria-labelledby="titulo-reposicion-stock"
+		>
+			<div class="mb-4">
+				<p class="eyebrow">Compra de mercadería</p>
+				<h2 id="titulo-reposicion-stock" class="modal-title mt-1">Reponer stock</h2>
+				{#if reposicionProducto}
+					<p class="mt-1 text-sm text-slate-500">
+						{reposicionProducto.nombre} · actual:
+						<span class="font-bold text-slate-800">{reposicionProducto.stock}</span>
+					</p>
+				{/if}
+			</div>
+			<form
+				onsubmit={(e) => {
+					e.preventDefault();
+					void guardarReposicion();
+				}}
+				class="space-y-4"
+			>
+				<label class="label">
+					Escanear código de barras
+					<input
+						bind:this={inputEscaneo}
+						bind:value={codigoEscaneo}
+						type="text"
+						inputmode="numeric"
+						placeholder="Lector USB o tipeado + Enter"
+						class="input"
+						onkeydown={(e) => {
+							if (e.key === 'Enter') {
+								e.preventDefault();
+								void manejarEnterEscaneo();
+							}
+						}}
+					/>
+				</label>
+				<p class="text-xs text-slate-500">
+					Escaneá para reponer otro producto. El lector ya está enfocado.
+				</p>
+				<div class="grid grid-cols-2 gap-3">
+					<label class="label">
+						Cantidad *
+						<input bind:value={rCantidad} type="number" min="1" step="1" class="input" />
+					</label>
+					<label class="label">
+						Costo unitario
+						<input
+							bind:value={rCosto}
+							type="text"
+							inputmode="decimal"
+							placeholder="0 = sin egreso"
+							class="input"
+						/>
+					</label>
+					<label class="label">
+						Fecha
+						<input bind:value={rFecha} type="date" class="input" />
+					</label>
+					<label class="label">
+						Medio de pago
+						<select bind:value={rMedio} class="input">
+							<option value="efectivo">Efectivo</option>
+							<option value="mercado_pago">Mercado Pago</option>
+						</select>
+					</label>
+				</div>
+				<label class="label">
+					Proveedor / detalle *
+					<input
+						bind:value={rDetalle}
+						type="text"
+						placeholder="Ej.: Distribuidora Norte"
+						class="input"
+					/>
+				</label>
+				<label class="flex items-start gap-2 text-xs leading-relaxed text-slate-600">
+					<input
+						type="checkbox"
+						bind:checked={rSinCosto}
+						class="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600"
+					/>
+					<span>Confirmo que esta reposición no genera egreso (costo 0).</span>
+				</label>
+				<p class="text-xs leading-relaxed text-slate-500">
+					Si cargás costo, se registra un egreso automático en Finanzas vinculado a este
+					movimiento de stock.
+				</p>
+				<div class="flex justify-end gap-2 border-t border-slate-100 pt-4">
+					<button type="button" onclick={() => (modalReposicion = false)} class="btn-secondary">
+						Cancelar
+					</button>
+					<button type="submit" disabled={reponiendo} class="btn-success">
+						{reponiendo ? 'Reponiendo…' : 'Reponer'}
+					</button>
+				</div>
+			</form>
+		</div>
+	</div>
+{/if}
+
+{#if modalReposiciones}
+	<div class="modal-overlay">
+		<button
+			type="button"
+			aria-label="Cerrar"
+			class="absolute inset-0"
+			onclick={() => (modalReposiciones = false)}
+		></button>
+		<div
+			class="modal-panel max-w-2xl"
+			role="dialog"
+			aria-modal="true"
+			aria-labelledby="titulo-reposiciones"
+		>
+			<div class="mb-4">
+				<p class="eyebrow">Inventario</p>
+				<h2 id="titulo-reposiciones" class="modal-title mt-1">Reposiciones recientes</h2>
+				<p class="mt-1 text-sm text-slate-500">
+					Podés revertir una reposición activa: se descuenta el stock y se elimina su egreso automático.
+				</p>
+			</div>
+			{#if reposiciones.length === 0}
+				<p class="py-8 text-center text-sm text-slate-400">No hay reposiciones activas.</p>
+			{:else}
+				<div class="max-h-96 overflow-auto">
+					<table class="table">
+						<thead class="sticky top-0 bg-white">
+							<tr>
+								<th>Fecha</th>
+								<th>Producto</th>
+								<th class="text-right">Unidades</th>
+								<th>Detalle</th>
+								<th></th>
+							</tr>
+						</thead>
+						<tbody>
+							{#each reposiciones as r (r.movimiento_stock_id)}
+								<tr>
+									<td class="whitespace-nowrap text-xs text-slate-500">{r.fecha}</td>
+									<td class="font-semibold text-slate-800">{r.producto_nombre}</td>
+									<td class="text-right tabular-nums">{r.cantidad}</td>
+									<td class="text-xs text-slate-600">
+										{r.detalle || '—'}
+										{#if r.egreso_id !== null}
+											<span class="badge badge-violet">Egreso</span>
+										{/if}
+									</td>
+									<td class="text-right">
+										<button
+											type="button"
+											onclick={() => void revertir(r)}
+											disabled={revirtiendoId !== null}
+											class="btn-sm rounded-lg border border-rose-200 bg-white text-rose-600 transition hover:bg-rose-50"
+										>
+											{revirtiendoId === r.movimiento_stock_id ? 'Revirtiendo…' : 'Revertir'}
+										</button>
+									</td>
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+				</div>
+			{/if}
+			<div class="mt-4 flex justify-end">
+				<button type="button" onclick={() => (modalReposiciones = false)} class="btn-secondary">
+					Cerrar
+				</button>
+			</div>
 		</div>
 	</div>
 {/if}

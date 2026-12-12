@@ -80,10 +80,8 @@ impl<R: ConfigRepo> ConfigService<R> {
                 .repo
                 .obtener(CLAVE_ACTUALIZACIONES_URL)?
                 .unwrap_or(por_defecto.actualizaciones_url),
-            actualizaciones_auto: self.leer_bool(
-                CLAVE_ACTUALIZACIONES_AUTO,
-                por_defecto.actualizaciones_auto,
-            )?,
+            actualizaciones_auto: self
+                .leer_bool(CLAVE_ACTUALIZACIONES_AUTO, por_defecto.actualizaciones_auto)?,
         })
     }
 
@@ -244,7 +242,11 @@ mod tests {
         let svc = servicio();
         let mut cambios = ConfiguracionApp::por_defecto("C:/backups");
         cambios.actualizaciones_url = "   ".to_string();
-        assert!(svc.guardar(&cambios).unwrap().actualizaciones_url.is_empty());
+        assert!(svc
+            .guardar(&cambios)
+            .unwrap()
+            .actualizaciones_url
+            .is_empty());
 
         cambios.actualizaciones_url = "ftp://updates.example.com/latest.json".to_string();
         assert!(svc.guardar(&cambios).is_err());

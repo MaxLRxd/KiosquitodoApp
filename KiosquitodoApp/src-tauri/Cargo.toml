@@ -1,6 +1,6 @@
 [package]
 name = "kiosco-app"
-version = "0.1.0"
+version = "0.1.1"
 description = "Sistema de gestión de kiosco local: POS, inventario, conciliación Mercado Pago y cierre de caja."
 edition = "2021"
 rust-version = "1.77.2"

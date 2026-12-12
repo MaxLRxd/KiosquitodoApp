@@ -7,14 +7,19 @@ use crate::infrastructure::db::DbConn;
 use crate::ports::pago_repo::PagoRepo;
 use rusqlite::{params, OptionalExtension, Row};
 
+const COLUMNAS_PAGO: &str =
+    "id, mp_id, fecha_aprobacion, monto_bruto, monto_neto, descripcion, venta_id, conciliado";
+
 fn fila_a_pago(row: &Row) -> rusqlite::Result<PagoMp> {
     Ok(PagoMp {
         id: row.get(0)?,
         mp_id: row.get(1)?,
         fecha_aprobacion: row.get(2)?,
         monto: row.get(3)?,
-        descripcion: row.get(4)?,
-        venta_id: row.get(5)?,
+        monto_neto: row.get(4)?,
+        descripcion: row.get(5)?,
+        venta_id: row.get(6)?,
+        conciliado: row.get::<_, i64>(7)? != 0,
     })
 }
 
@@ -38,26 +43,42 @@ impl PagoRepo for PagoSqlite {
     /// el sync cuando se implemente.
     fn upsert_pago(&self, pago: &PagoMp) -> AppResult<bool> {
         let conn = self.db.conn.lock().expect("mutex de BD envenenado");
-        let affected = conn.execute(
-            "INSERT OR IGNORE INTO mp_pagos \
-             (mp_id, estado, fecha_aprobacion, monto_bruto, descripcion) \
-             VALUES (?1, 'approved', ?2, ?3, ?4)",
-            params![pago.mp_id, pago.fecha_aprobacion, pago.monto, pago.descripcion],
+        let existe: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM mp_pagos WHERE mp_id = ?1)",
+            params![pago.mp_id],
+            |row| row.get(0),
         )?;
-        Ok(affected > 0)
+        conn.execute(
+            "INSERT INTO mp_pagos \
+             (mp_id, estado, fecha_aprobacion, monto_bruto, monto_neto, descripcion) \
+             VALUES (?1, 'approved', ?2, ?3, ?4, ?5) \
+             ON CONFLICT(mp_id) DO UPDATE SET \
+               monto_neto = COALESCE(excluded.monto_neto, mp_pagos.monto_neto), \
+               fecha_aprobacion = COALESCE(mp_pagos.fecha_aprobacion, excluded.fecha_aprobacion), \
+               descripcion = COALESCE(mp_pagos.descripcion, excluded.descripcion)",
+            params![
+                pago.mp_id,
+                pago.fecha_aprobacion,
+                pago.monto,
+                pago.monto_neto,
+                pago.descripcion
+            ],
+        )?;
+        Ok(!existe)
     }
 
     fn pagos_en_rango(&self, desde: &str, hasta: &str) -> AppResult<Vec<PagoMp>> {
         let conn = self.db.conn.lock().expect("lock");
         // `fecha_aprobacion` se guarda en UTC; el rango llega como día/hora
         // local (naive). Se compara en local para respetar el día operativo.
-        let mut stmt = conn.prepare(
-            "SELECT id, mp_id, fecha_aprobacion, monto_bruto, descripcion, venta_id \
+        let sql = format!(
+            "SELECT {COLUMNAS_PAGO} \
              FROM mp_pagos \
              WHERE datetime(fecha_aprobacion, 'localtime') >= datetime(?1) \
                AND datetime(fecha_aprobacion, 'localtime') <= datetime(?2) \
-             ORDER BY fecha_aprobacion DESC",
-        )?;
+             ORDER BY fecha_aprobacion DESC"
+        );
+        let mut stmt = conn.prepare(&sql)?;
         let pagos = stmt
             .query_map(params![desde, hasta], fila_a_pago)?
             .collect::<Result<Vec<_>, _>>()?;
@@ -66,13 +87,9 @@ impl PagoRepo for PagoSqlite {
 
     fn obtener_pago_por_mp_id(&self, mp_id: &str) -> AppResult<Option<PagoMp>> {
         let conn = self.db.conn.lock().expect("lock");
+        let sql = format!("SELECT {COLUMNAS_PAGO} FROM mp_pagos WHERE mp_id = ?1");
         let pago = conn
-            .query_row(
-                "SELECT id, mp_id, fecha_aprobacion, monto_bruto, descripcion, venta_id \
-                 FROM mp_pagos WHERE mp_id = ?1",
-                params![mp_id],
-                fila_a_pago,
-            )
+            .query_row(&sql, params![mp_id], fila_a_pago)
             .optional()?;
         Ok(pago)
     }
@@ -80,11 +97,13 @@ impl PagoRepo for PagoSqlite {
     fn vincular_pago_a_venta(&self, mp_id: &str, venta_id: i64) -> AppResult<()> {
         let conn = self.db.conn.lock().expect("lock");
         let updated = conn.execute(
-            "UPDATE mp_pagos SET venta_id = ?1 WHERE mp_id = ?2",
+            "UPDATE mp_pagos SET venta_id = ?1, conciliado = 1 WHERE mp_id = ?2",
             params![venta_id, mp_id],
         )?;
         if updated == 0 {
-            return Err(AppError::from(format!("No se encontró el pago con mp_id: {mp_id}")));
+            return Err(AppError::from(format!(
+                "No se encontró el pago con mp_id: {mp_id}"
+            )));
         }
         Ok(())
     }
@@ -138,7 +157,8 @@ impl PagoRepo for PagoSqlite {
                 .optional()?;
             if let Some(venta_id) = venta_id {
                 vinculados += conn.execute(
-                    "UPDATE mp_pagos SET venta_id = ?1 WHERE id = ?2 AND venta_id IS NULL",
+                    "UPDATE mp_pagos SET venta_id = ?1, conciliado = 1 \
+                     WHERE id = ?2 AND venta_id IS NULL",
                     params![venta_id, pago_id],
                 )?;
             }
@@ -182,6 +202,8 @@ mod tests {
             monto,
             descripcion: Some("Test".to_string()),
             venta_id: None,
+            monto_neto: None,
+            conciliado: false,
         }
     }
 
@@ -191,6 +213,27 @@ mod tests {
         let p = pago("42", 1500);
         assert!(pagos.upsert_pago(&p).unwrap()); // inserta
         assert!(!pagos.upsert_pago(&p).unwrap()); // ignora duplicado
+    }
+
+    #[test]
+    fn upsert_actualiza_monto_neto_existente() {
+        let pagos = setup_pagos();
+        let mut sin_neto = pago("42", 1500);
+        sin_neto.monto_neto = None;
+        assert!(pagos.upsert_pago(&sin_neto).unwrap());
+
+        let mut con_neto = pago("42", 1500);
+        con_neto.monto_neto = Some(1425);
+        assert!(!pagos.upsert_pago(&con_neto).unwrap());
+
+        assert_eq!(
+            pagos
+                .obtener_pago_por_mp_id("42")
+                .unwrap()
+                .unwrap()
+                .monto_neto,
+            Some(1425)
+        );
     }
 
     #[test]
@@ -204,24 +247,30 @@ mod tests {
     #[test]
     fn pagos_en_rango_filtro() {
         let pagos = setup_pagos();
-        pagos.upsert_pago(&PagoMp {
-            id: 0,
-            mp_id: "100".to_string(),
-            fecha_aprobacion: Some("2026-09-07T10:00:00".to_string()),
-            monto: 500,
-            descripcion: None,
-            venta_id: None,
-        })
-        .unwrap();
-        pagos.upsert_pago(&PagoMp {
-            id: 0,
-            mp_id: "101".to_string(),
-            fecha_aprobacion: Some("2026-09-08T10:00:00".to_string()),
-            monto: 800,
-            descripcion: None,
-            venta_id: None,
-        })
-        .unwrap();
+        pagos
+            .upsert_pago(&PagoMp {
+                id: 0,
+                mp_id: "100".to_string(),
+                fecha_aprobacion: Some("2026-09-07T10:00:00".to_string()),
+                monto: 500,
+                descripcion: None,
+                venta_id: None,
+                monto_neto: None,
+                conciliado: false,
+            })
+            .unwrap();
+        pagos
+            .upsert_pago(&PagoMp {
+                id: 0,
+                mp_id: "101".to_string(),
+                fecha_aprobacion: Some("2026-09-08T10:00:00".to_string()),
+                monto: 800,
+                descripcion: None,
+                venta_id: None,
+                monto_neto: None,
+                conciliado: false,
+            })
+            .unwrap();
 
         let del_07 = pagos
             .pagos_en_rango("2026-09-07T00:00:00", "2026-09-07T23:59:59")
@@ -241,6 +290,7 @@ mod tests {
 
         let p = pagos.obtener_pago_por_mp_id("abc").unwrap().unwrap();
         assert_eq!(p.venta_id, Some(venta.id));
+        assert!(p.conciliado);
     }
 
     fn crear_producto_para_venta(productos: &ProductoSqlite, barcode: &str) -> i64 {
@@ -288,6 +338,8 @@ mod tests {
                 monto: 1500,
                 descripcion: None,
                 venta_id: None,
+                monto_neto: None,
+                conciliado: false,
             })
             .unwrap();
 
@@ -296,6 +348,7 @@ mod tests {
 
         let p = pagos.obtener_pago_por_mp_id("match_01").unwrap().unwrap();
         assert_eq!(p.venta_id, Some(venta.id));
+        assert!(p.conciliado);
     }
 
     #[test]
@@ -313,6 +366,8 @@ mod tests {
                 monto: 500,
                 descripcion: None,
                 venta_id: None,
+                monto_neto: None,
+                conciliado: false,
             })
             .unwrap();
 
@@ -338,6 +393,8 @@ mod tests {
                     monto: 1500,
                     descripcion: None,
                     venta_id: None,
+                    monto_neto: None,
+                    conciliado: false,
                 })
                 .unwrap();
         }
@@ -370,6 +427,8 @@ mod tests {
             id: 777,
             date_approved: Some(rfc3339),
             transaction_amount: 15.00,
+            transaction_details: None,
+            fee_details: Vec::new(),
             description: None,
             status: "approved".to_string(),
             status_detail: "accredited".to_string(),
@@ -380,7 +439,11 @@ mod tests {
         let vinculados = pagos.aplicar_matching_automatico().unwrap();
         assert_eq!(vinculados, 1);
         assert_eq!(
-            pagos.obtener_pago_por_mp_id("777").unwrap().unwrap().venta_id,
+            pagos
+                .obtener_pago_por_mp_id("777")
+                .unwrap()
+                .unwrap()
+                .venta_id,
             Some(venta.id)
         );
     }

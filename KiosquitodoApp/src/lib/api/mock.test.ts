@@ -26,10 +26,18 @@ import {
 } from './mock';
 import type {
 	ConfiguracionApp,
+	Egreso,
 	EstadoActualizacion,
 	ItemVenta,
+	NuevoEgreso,
 	NuevoProducto,
-	NuevaVenta
+	NuevaVenta,
+	Reposicion,
+	ReposicionStock,
+	ResultadoReversionReposicion,
+	ResumenFinanzas,
+	ResultadoReposicion,
+	SaldoPeriodo
 } from '$lib/types';
 
 beforeEach(() => {
@@ -648,5 +656,323 @@ describe('mock: devoluciones', () => {
 		const resumen = mockResumenDiario(hoy());
 		expect(resumen.total_efectivo).toBe(0);
 		expect(resumen.total_ventas).toBe(0);
+	});
+});
+
+describe('mock: comandos de finanzas', () => {
+	const referencia = '2026-11-15';
+
+	function saldo(overrides: Partial<SaldoPeriodo> = {}): SaldoPeriodo {
+		return {
+			tipo: 'mes',
+			inicio: '2026-11-01',
+			efectivo_inicial: 100000,
+			mp_inicial: 50000,
+			efectivo_real: null,
+			mp_real: null,
+			notas: null,
+			...overrides
+		};
+	}
+
+	function egreso(overrides: Partial<NuevoEgreso> = {}): NuevoEgreso {
+		return {
+			fecha: '2026-11-10',
+			monto: 12300,
+			detalle: 'Proveedor Norte',
+			categoria: 'proveedor',
+			medio: 'efectivo',
+			...overrides
+		};
+	}
+
+	it('resumen_finanzas descuenta egresos por medio y calcula el total', async () => {
+		await ejecutarMock('guardar_saldo_periodo', { saldo: saldo() });
+		await ejecutarMock('crear_egreso', { nuevo: egreso() });
+
+		const resumen = await ejecutarMock<ResumenFinanzas>('resumen_finanzas', {
+			tipo: 'mes',
+			referencia
+		});
+
+		expect(resumen.inicio).toBe('2026-11-01');
+		expect(resumen.fin).toBe('2026-11-30');
+		expect(resumen.egresos_efectivo).toBe(12300);
+		expect(resumen.efectivo_calculado).toBe(87700);
+		expect(resumen.mp_calculado).toBe(50000);
+		expect(resumen.total_calculado).toBe(137700);
+		expect(resumen.diferencia_efectivo).toBeNull();
+	});
+
+	it('guardar_saldo_periodo hace upsert y normaliza el inicio del período', async () => {
+		await ejecutarMock('guardar_saldo_periodo', { saldo: saldo() });
+		await ejecutarMock('guardar_saldo_periodo', {
+			saldo: saldo({ inicio: '2026-11-20', efectivo_inicial: 200000, notas: '  caja  ' })
+		});
+
+		expect(tiendaMock.saldos).toHaveLength(1);
+		expect(tiendaMock.saldos[0]).toMatchObject({
+			inicio: '2026-11-01',
+			efectivo_inicial: 200000,
+			notas: 'caja'
+		});
+	});
+
+	it('expone diferencias por medio cuando se carga un solo saldo real', async () => {
+		await ejecutarMock('guardar_saldo_periodo', {
+			saldo: saldo({ efectivo_real: 80000, mp_real: null })
+		});
+
+		const resumen = await ejecutarMock<ResumenFinanzas>('resumen_finanzas', {
+			tipo: 'mes',
+			referencia
+		});
+
+		expect(resumen.diferencia_efectivo).toBe(-20000);
+		expect(resumen.diferencia_mp).toBeNull();
+		expect(resumen.total_real).toBeNull();
+		expect(resumen.diferencia_total).toBeNull();
+	});
+
+	it('hereda el saldo inicial del período anterior cuando no hay saldo propio', async () => {
+		await ejecutarMock('guardar_saldo_periodo', {
+			saldo: {
+				tipo: 'dia',
+				inicio: '2026-11-10',
+				efectivo_inicial: 100000,
+				mp_inicial: 50000,
+				efectivo_real: null,
+				mp_real: null,
+				notas: null
+			}
+		});
+		await ejecutarMock('crear_egreso', {
+			nuevo: egreso({ fecha: '2026-11-10', monto: 12300 })
+		});
+
+		const resumen = await ejecutarMock<ResumenFinanzas>('resumen_finanzas', {
+			tipo: 'dia',
+			referencia: '2026-11-11'
+		});
+		expect(resumen.efectivo_inicial).toBe(87700);
+		expect(resumen.mp_inicial).toBe(50000);
+		expect(resumen.inicial_automatico).toBe(true);
+	});
+
+	it('el saldo propio tiene prioridad sobre el heredado', async () => {
+		await ejecutarMock('guardar_saldo_periodo', {
+			saldo: {
+				tipo: 'dia',
+				inicio: '2026-11-10',
+				efectivo_inicial: 100000,
+				mp_inicial: 50000,
+				efectivo_real: null,
+				mp_real: null,
+				notas: null
+			}
+		});
+		await ejecutarMock('guardar_saldo_periodo', {
+			saldo: {
+				tipo: 'dia',
+				inicio: '2026-11-11',
+				efectivo_inicial: 1000,
+				mp_inicial: 0,
+				efectivo_real: null,
+				mp_real: null,
+				notas: null
+			}
+		});
+
+		const resumen = await ejecutarMock<ResumenFinanzas>('resumen_finanzas', {
+			tipo: 'dia',
+			referencia: '2026-11-11'
+		});
+		expect(resumen.efectivo_inicial).toBe(1000);
+		expect(resumen.inicial_automatico).toBe(false);
+	});
+
+	it('crear_egreso, listar_egresos_periodo y eliminar_egreso', async () => {
+		const creado = await ejecutarMock<Egreso>('crear_egreso', { nuevo: egreso() });
+		const listados = await ejecutarMock<Egreso[]>('listar_egresos_periodo', {
+			tipo: 'mes',
+			referencia
+		});
+
+		expect(creado.movimiento_stock_id).toBeNull();
+		expect(listados.map((e) => e.id)).toEqual([creado.id]);
+
+		await ejecutarMock('eliminar_egreso', { id: creado.id });
+		const despues = await ejecutarMock<Egreso[]>('listar_egresos_periodo', {
+			tipo: 'mes',
+			referencia
+		});
+		expect(despues).toHaveLength(0);
+	});
+
+	it('rechaza un duplicado exacto aunque se confirme', async () => {
+		const nuevo = egreso();
+		await ejecutarMock('crear_egreso', { nuevo });
+
+		expect(() => ejecutarMock('crear_egreso', { nuevo, permitir_duplicado: true })).toThrow(
+			/No se agregó para evitar duplicados/
+		);
+	});
+
+	it('buscar_egreso_similar encuentra el egreso automático del mismo día y monto', async () => {
+		const datos: ReposicionStock = {
+			producto_id: 1,
+			cantidad: 2,
+			costo_unitario: 1500,
+			detalle: 'Distribuidora Norte',
+			fecha: '2026-11-10',
+			medio: 'efectivo',
+			operador: null
+		};
+		const resultado = await ejecutarMock<ResultadoReposicion>('reponer_stock', { datos });
+		expect(resultado.egreso?.monto).toBe(3000);
+
+		const similar = await ejecutarMock<Egreso | null>('buscar_egreso_similar', {
+			monto: 3000,
+			fecha: '2026-11-10'
+		});
+		expect(similar?.id).toBe(resultado.egreso?.id);
+	});
+
+	it('buscar_egreso_similar encuentra por detalle aunque el monto difiera', async () => {
+		const creado = await ejecutarMock<Egreso>('crear_egreso', {
+			nuevo: egreso({ fecha: '2026-11-10', monto: 12300, detalle: 'Distribuidora Norte' })
+		});
+
+		const similar = await ejecutarMock<Egreso | null>('buscar_egreso_similar', {
+			monto: 99999,
+			fecha: '2026-11-15',
+			detalle: 'distribuidora norte'
+		});
+		expect(similar?.id).toBe(creado.id);
+	});
+
+	it('avisa un egreso manual parecido antes de duplicarlo', async () => {
+		await ejecutarMock('crear_egreso', {
+			nuevo: egreso({ fecha: '2026-11-10', monto: 12300, detalle: 'Distribuidora Norte' })
+		});
+
+		expect(() =>
+			ejecutarMock('crear_egreso', {
+				nuevo: egreso({ fecha: '2026-11-13', monto: 15000, detalle: 'Distribuidora Norte' })
+			})
+		).toThrow(/Posible duplicado:/);
+
+		const confirmado = await ejecutarMock<Egreso>('crear_egreso', {
+			nuevo: egreso({ fecha: '2026-11-13', monto: 15000, detalle: 'Distribuidora Norte' }),
+			permitir_duplicado: true
+		});
+		expect(confirmado.monto).toBe(15000);
+	});
+
+	it('reponer_stock sin costo suma stock sin generar egreso', async () => {
+		const stockPrevio = tiendaMock.productos[0].stock;
+		const datos: ReposicionStock = {
+			producto_id: 1,
+			cantidad: 3,
+			costo_unitario: 0,
+			detalle: 'Donación',
+			fecha: '2026-11-10',
+			medio: 'efectivo',
+			operador: null,
+			confirmar_sin_costo: true
+		};
+
+		const resultado = await ejecutarMock<ResultadoReposicion>('reponer_stock', { datos });
+
+		expect(resultado.egreso).toBeNull();
+		expect(resultado.stock_nuevo).toBe(stockPrevio + 3);
+		expect(tiendaMock.egresos).toHaveLength(0);
+	});
+
+	it('exige confirmación para reponer sin costo', () => {
+		const datos: ReposicionStock = {
+			producto_id: 1,
+			cantidad: 1,
+			costo_unitario: 0,
+			detalle: 'Donación',
+			fecha: '2026-11-10',
+			medio: 'efectivo',
+			operador: null
+		};
+		expect(() => ejecutarMock('reponer_stock', { datos })).toThrow(/Confirmá para continuar/);
+	});
+
+	it('lista y revierte una reposición eliminando su egreso', async () => {
+		const stockPrevio = tiendaMock.productos[0].stock;
+		const datos: ReposicionStock = {
+			producto_id: 1,
+			cantidad: 2,
+			costo_unitario: 1_500,
+			detalle: 'Distribuidora Norte',
+			fecha: '2026-11-10',
+			medio: 'efectivo',
+			operador: 'Ana'
+		};
+		const resultado = await ejecutarMock<ResultadoReposicion>('reponer_stock', { datos });
+		const listados = await ejecutarMock<Reposicion[]>('listar_reposiciones', { limite: 50 });
+		expect(listados).toHaveLength(1);
+		expect(listados[0].detalle).toBe('Distribuidora Norte');
+
+		const reversion = await ejecutarMock<ResultadoReversionReposicion>('revertir_reposicion', {
+			movimiento_stock_id: resultado.movimiento_stock_id
+		});
+		expect(reversion.stock_nuevo).toBe(stockPrevio);
+		expect(reversion.egreso_eliminado).toBe(true);
+		expect(tiendaMock.egresos).toHaveLength(0);
+		expect(await ejecutarMock<Reposicion[]>('listar_reposiciones', {})).toHaveLength(0);
+	});
+
+	it('usa el neto conciliado de MP en el resumen de finanzas', async () => {
+		const venta = mockRegistrarVenta({
+			items: [{ producto_id: 1, cantidad: 1, precio_unitario: 10_000 }],
+			medio_pago: 'mercado_pago',
+			monto_efectivo: 0,
+			monto_mp: 10_000
+		});
+		tiendaMock.pagosMp.push({
+			id: 1,
+			mp_id: 'mp-neto',
+			fecha_aprobacion: venta.hora,
+			monto: 10_000,
+			monto_neto: 9_500,
+			descripcion: null,
+			venta_id: venta.id,
+			conciliado: true
+		});
+		await ejecutarMock('guardar_saldo_periodo', {
+			saldo: {
+				tipo: 'dia',
+				inicio: venta.hora.slice(0, 10),
+				efectivo_inicial: 0,
+				mp_inicial: 1_000,
+				efectivo_real: null,
+				mp_real: null,
+				notas: null
+			}
+		});
+
+		const resumen = await ejecutarMock<ResumenFinanzas>('resumen_finanzas', {
+			tipo: 'dia',
+			referencia: venta.hora.slice(0, 10)
+		});
+		expect(resumen.mp_acreditado).toBe(9_500);
+		expect(resumen.comisiones_mp).toBe(500);
+		expect(resumen.mp_calculado).toBe(10_500);
+	});
+
+	it('rechaza fechas inexistentes en los comandos de finanzas', () => {
+		expect(() =>
+			ejecutarMock('resumen_finanzas', { tipo: 'mes', referencia: '2026-02-30' })
+		).toThrow(/YYYY-MM-DD/);
+		expect(() =>
+			ejecutarMock('crear_egreso', {
+				nuevo: egreso({ fecha: '2026-02-30' })
+			})
+		).toThrow(/YYYY-MM-DD/);
 	});
 });

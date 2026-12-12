@@ -60,10 +60,7 @@ pub struct AportePagoMp {
 
 /// Agrega los aportes de ventas y pagos a un resumen parcial.
 /// El delta MP se calcula comparando lo registrado `vs` lo acreditado según API.
-pub fn calcular_resumen(
-    ventas: &[AporteVenta],
-    pagos_mp: &[AportePagoMp],
-) -> ResumenCierre {
+pub fn calcular_resumen(ventas: &[AporteVenta], pagos_mp: &[AportePagoMp]) -> ResumenCierre {
     let mut efectivo = 0i64;
     let mut mp = 0i64;
     let mut total = 0i64;

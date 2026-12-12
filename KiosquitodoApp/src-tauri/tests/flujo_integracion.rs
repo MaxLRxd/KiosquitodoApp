@@ -8,9 +8,7 @@ use kiosco_app_lib::application::producto_service::ProductoService;
 use kiosco_app_lib::application::venta_service::VentaService;
 use kiosco_app_lib::domain::producto::NuevoProducto;
 use kiosco_app_lib::domain::venta::{MedioPago, NuevaVenta, VentaItem};
-use kiosco_app_lib::infrastructure::db::repos::{
-    CierreSqlite, ProductoSqlite, VentaSqlite,
-};
+use kiosco_app_lib::infrastructure::db::repos::{CierreSqlite, ProductoSqlite, VentaSqlite};
 use kiosco_app_lib::infrastructure::db::DbConn;
 use kiosco_app_lib::ports::producto_repo::CategoriaRepo;
 use kiosco_app_lib::ports::venta_repo::VentaRepo;
@@ -67,10 +65,20 @@ fn flujo_completo_en_bd_real() {
     let agua = p_svc
         .crear_producto(&producto("Agua 500ml", "7790000000023", 1500, 600, 20))
         .expect("crear producto");
-    assert_eq!(p_svc.buscar_por_barcode("7790000000016").unwrap().unwrap().nombre, "Coca-Cola 1.5L");
+    assert_eq!(
+        p_svc
+            .buscar_por_barcode("7790000000016")
+            .unwrap()
+            .unwrap()
+            .nombre,
+        "Coca-Cola 1.5L"
+    );
 
     // ── Venta en efectivo ─────────────────────────────────────────────
-    let v_svc = VentaService::new(VentaSqlite::new(db.clone()), ProductoSqlite::new(db.clone()));
+    let v_svc = VentaService::new(
+        VentaSqlite::new(db.clone()),
+        ProductoSqlite::new(db.clone()),
+    );
     let items = vec![
         VentaItem {
             producto_id: coca.id,
@@ -101,19 +109,13 @@ fn flujo_completo_en_bd_real() {
     assert_eq!(p_svc.buscar_por_id(agua.id).unwrap().unwrap().stock, 19);
 
     // ── Devoluciones parciales con tope acumulado ─────────────────────
-    let devolver_coca = |cantidad| {
-        VentaItem {
-            producto_id: coca.id,
-            cantidad,
-            precio_unitario: 3500,
-        }
+    let devolver_coca = |cantidad| VentaItem {
+        producto_id: coca.id,
+        cantidad,
+        precio_unitario: 3500,
     };
     v_svc
-        .registrar_devolucion(
-            venta.id,
-            &[devolver_coca(1)],
-            Some("cliente se arrepintió"),
-        )
+        .registrar_devolucion(venta.id, &[devolver_coca(1)], Some("cliente se arrepintió"))
         .expect("registrar devolución");
     assert_eq!(p_svc.buscar_por_id(coca.id).unwrap().unwrap().stock, 9);
 
@@ -134,7 +136,10 @@ fn flujo_completo_en_bd_real() {
         .expect("listar devoluciones");
     assert_eq!(devoluciones.len(), 2);
     assert_eq!(devoluciones[0].items.len(), 1);
-    assert_eq!(devoluciones[1].motivo.as_deref(), Some("cliente se arrepintió"));
+    assert_eq!(
+        devoluciones[1].motivo.as_deref(),
+        Some("cliente se arrepintió")
+    );
 
     // ── Cierre de caja ────────────────────────────────────────────────
     // `venta.hora` se guarda en UTC; el día operativo es el local.
@@ -144,24 +149,18 @@ fn flujo_completo_en_bd_real() {
         .format("%Y-%m-%d")
         .to_string();
     let c_svc = CierreService::new(CierreSqlite::new(db.clone()));
-    let resumen = c_svc
-        .resumen_diario(&fecha)
-        .expect("resumen diario");
+    let resumen = c_svc.resumen_diario(&fecha).expect("resumen diario");
     assert_eq!(resumen.cantidad_ventas, 1);
     assert_eq!(resumen.total_ventas, 1500);
     assert_eq!(resumen.total_efectivo, 1500);
 
-    let cierre = c_svc
-        .cerrar_caja(&fecha)
-        .expect("cerrar caja");
+    let cierre = c_svc.cerrar_caja(&fecha).expect("cerrar caja");
     assert!(cierre.id > 0);
     assert_eq!(cierre.resumen.total_ventas, 1500);
     assert_eq!(c_svc.listar_cierres().unwrap().len(), 1);
 
     // ── CSV ───────────────────────────────────────────────────────────
-    let csv = c_svc
-        .exportar_csv(&fecha, &fecha)
-        .expect("exportar csv");
+    let csv = c_svc.exportar_csv(&fecha, &fecha).expect("exportar csv");
     assert!(csv.contains("cantidad_ventas"));
     assert!(csv.contains("1500"));
 
@@ -175,9 +174,7 @@ fn flujo_completo_en_bd_real() {
 
     c_svc.reabrir_caja(&fecha).expect("reabrir caja");
     assert!(c_svc.validar_caja_abierta(&fecha).is_ok());
-    assert!(c_svc
-        .validar_caja_abierta_para_devolucion(&fecha)
-        .is_ok());
+    assert!(c_svc.validar_caja_abierta_para_devolucion(&fecha).is_ok());
     assert!(c_svc.listar_cierres().unwrap().is_empty());
 
     // Se deja el archivo en `datos-pruebas/flujo_integracion.db` para poder

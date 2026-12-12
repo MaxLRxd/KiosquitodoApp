@@ -1,14 +1,17 @@
-﻿//! Commands Tauri del módulo de configuración del sistema: rutas, preferencias,
+//! Commands Tauri del módulo de configuración del sistema: rutas, preferencias,
 //! PIN, token de MP en keyring, carpeta de backups, autostart y backups.
 //! El sync de pagos con Mercado Pago sigue DIFERIDO (P16 sin MP).
 
 use crate::application::config_service::{ConfigService, ConfiguracionApp};
 use crate::application::pin_service::PinService;
 use crate::config::AppConfig;
+use crate::errors::AppResult;
 use crate::infrastructure::db::repos::ConfigSqlite;
 use crate::infrastructure::db::DbConn;
+use crate::infrastructure::mercadopago::client::MpApiCliente;
 use crate::infrastructure::system::{autostart, backup, keyring_store};
 use crate::ports::credencial_repo::CredencialRepo;
+use crate::ports::mp_cliente::MpCliente;
 use serde::Serialize;
 use std::path::Path;
 use tauri::{AppHandle, State};
@@ -153,18 +156,32 @@ pub fn token_mp_configurado() -> Result<bool, String> {
         .is_some())
 }
 
-/// Guarda el token en el keyring cifrado. Devuelve solo el estado.
-#[tauri::command]
-pub fn guardar_token_mp(token: String) -> Result<bool, String> {
+async fn guardar_token_validado<C: CredencialRepo, M: MpCliente>(
+    credenciales: &C,
+    mp_cliente: &M,
+    token: &str,
+) -> AppResult<bool> {
     let token = token.trim();
     if token.is_empty() {
-        return Err("El token de Mercado Pago no puede estar vacío".to_string());
+        return Err("El token de Mercado Pago no puede estar vacío".into());
     }
-    servicio_token()?
-        .guardar_token(token)
-        .map_err(|e| e.to_string())?;
-    log::info!("Access Token de MP guardado en el keyring (valor no registrado)");
+    mp_cliente.validar_token(token).await?;
+    credenciales.guardar_token(token)?;
     Ok(true)
+}
+
+/// Valida el token contra MP antes de guardarlo en el keyring cifrado.
+#[tauri::command]
+pub async fn guardar_token_mp(
+    token: String,
+    mp_cliente: State<'_, MpApiCliente>,
+) -> Result<bool, String> {
+    let credenciales = servicio_token()?;
+    let guardado = guardar_token_validado(&credenciales, mp_cliente.inner(), &token)
+        .await
+        .map_err(|e| e.to_string())?;
+    log::info!("Access Token de MP validado y guardado en el keyring (valor no registrado)");
+    Ok(guardado)
 }
 
 /// Elimina el token del keyring. No falla si ya estaba ausente.
@@ -233,4 +250,103 @@ pub fn verificar_backup_diario(db: State<'_, DbConn>) -> Result<Option<String>, 
 pub fn limpiar_backups_viejos(db: State<'_, DbConn>, retencion_dias: u32) -> Result<usize, String> {
     let dir = backup_dir_configurado(db.inner())?;
     backup::limpiar_backups_viejos(Path::new(&dir), retencion_dias).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::pago::PagoMp;
+    use crate::errors::{AppError, MENSAJE_TOKEN_MP_INVALIDO};
+    use std::future::Future;
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct RepoTokenMock {
+        guardado: Mutex<Option<String>>,
+    }
+
+    impl CredencialRepo for RepoTokenMock {
+        fn guardar_token(&self, token: &str) -> AppResult<()> {
+            *self.guardado.lock().unwrap() = Some(token.to_owned());
+            Ok(())
+        }
+
+        fn obtener_token(&self) -> AppResult<Option<String>> {
+            Ok(self.guardado.lock().unwrap().clone())
+        }
+
+        fn eliminar_token(&self) -> AppResult<()> {
+            *self.guardado.lock().unwrap() = None;
+            Ok(())
+        }
+    }
+
+    struct ClienteTokenMock {
+        valido: bool,
+    }
+
+    impl MpCliente for ClienteTokenMock {
+        fn validar_token(&self, _access_token: &str) -> impl Future<Output = AppResult<()>> + Send {
+            let valido = self.valido;
+            async move {
+                if valido {
+                    Ok(())
+                } else {
+                    Err(AppError::MpTokenInvalido)
+                }
+            }
+        }
+
+        async fn buscar_pagos(
+            &self,
+            _access_token: &str,
+            _desde: &str,
+            _hasta: &str,
+        ) -> AppResult<Vec<PagoMp>> {
+            Ok(Vec::new())
+        }
+    }
+
+    #[tokio::test]
+    async fn token_invalido_no_se_guarda_y_no_expone_el_secreto() {
+        let credenciales = RepoTokenMock::default();
+        let cliente = ClienteTokenMock { valido: false };
+        let secreto = "APP_USR-token-secreto-no-loguear";
+
+        let error = guardar_token_validado(&credenciales, &cliente, secreto)
+            .await
+            .unwrap_err();
+        let mensaje = error.to_string();
+
+        assert_eq!(mensaje, MENSAJE_TOKEN_MP_INVALIDO);
+        assert!(!mensaje.contains(secreto));
+        assert!(credenciales.guardado.lock().unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn token_valido_se_guarda_recortado() {
+        let credenciales = RepoTokenMock::default();
+        let cliente = ClienteTokenMock { valido: true };
+
+        let guardado = guardar_token_validado(&credenciales, &cliente, "  APP_USR-valido  ")
+            .await
+            .unwrap();
+
+        assert!(guardado);
+        assert_eq!(
+            credenciales.guardado.lock().unwrap().as_deref(),
+            Some("APP_USR-valido")
+        );
+    }
+
+    #[tokio::test]
+    async fn token_vacio_no_se_guarda() {
+        let credenciales = RepoTokenMock::default();
+        let cliente = ClienteTokenMock { valido: true };
+
+        assert!(guardar_token_validado(&credenciales, &cliente, "   ")
+            .await
+            .is_err());
+        assert!(credenciales.guardado.lock().unwrap().is_none());
+    }
 }

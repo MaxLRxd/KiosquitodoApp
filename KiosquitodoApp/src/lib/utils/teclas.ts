@@ -10,5 +10,6 @@ export const MODULOS: Modulo[] = [
 	{ tecla: 'F3', ruta: '/conciliacion', nombre: 'Conciliación' },
 	{ tecla: 'F4', ruta: '/cierre', nombre: 'Cierre de Caja' },
 	{ tecla: 'F5', ruta: '/configuracion', nombre: 'Configuración' },
-	{ tecla: 'F6', ruta: '/devoluciones', nombre: 'Devoluciones' }
+	{ tecla: 'F6', ruta: '/devoluciones', nombre: 'Devoluciones' },
+	{ tecla: 'F7', ruta: '/finanzas', nombre: 'Finanzas' }
 ];

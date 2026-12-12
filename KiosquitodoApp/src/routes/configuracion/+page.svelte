@@ -19,6 +19,7 @@
 		instalarActualizacionDisponible,
 		verificarActualizaciones
 	} from '$lib/stores/actualizaciones.svelte';
+	import { MENSAJE_TOKEN_MP_INVALIDO } from '$lib/types';
 	import type { ConfiguracionApp } from '$lib/types';
 
 	const enTauri = isTauri();
@@ -32,6 +33,7 @@
 	let tieneToken = $state(false);
 	let tokenMp = $state('');
 	let guardandoToken = $state(false);
+	let errorToken = $state<string | null>(null);
 
 	const porcentajeActualizacion = $derived(
 		actualizaciones.total && actualizaciones.total > 0
@@ -162,12 +164,15 @@
 		try {
 			tieneToken = await guardarTokenMp(tokenMp.trim());
 			tokenMp = '';
+			errorToken = null;
 			notificar(
 				tieneToken ? 'Credencial guardada de forma segura.' : 'No se pudo guardar la credencial',
 				tieneToken ? 'success' : 'warn'
 			);
 		} catch (e) {
-			notificar(mensajeError(e), 'error', true);
+			const mensaje = mensajeError(e);
+			errorToken = mensaje === MENSAJE_TOKEN_MP_INVALIDO ? mensaje : null;
+			notificar(mensaje, 'error', true);
 		} finally {
 			guardandoToken = false;
 		}
@@ -179,6 +184,7 @@
 		try {
 			await eliminarTokenMp();
 			tieneToken = false;
+			errorToken = null;
 			notificar('Credencial de Mercado Pago quitada', 'success');
 		} catch (e) {
 			notificar(mensajeError(e), 'error', true);
@@ -437,6 +443,10 @@
 
 		{#if !enTauri}
 			<div class="alert-warn mt-4">Modo navegador: la credencial se guarda solo en memoria.</div>
+		{/if}
+
+		{#if errorToken}
+			<div class="alert-error mt-4" role="alert">{errorToken}</div>
 		{/if}
 
 		<label class="label mt-4">

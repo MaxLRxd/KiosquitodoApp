@@ -40,6 +40,12 @@ Una aplicación de escritorio local (sin servidor, sin costos de hosting) que re
 | Credenciales | `keyring` v2 usa el Windows Credential Store por defecto (sin features extra). |
 | Stack resuelto | SvelteKit 2.x + Vite 8.x (Vite 5 quedó EOL) + Tailwind 3.4. |
 
+### Credencial de Mercado Pago y keyring
+
+El Access Token se guarda en el Windows Credential Store mediante `keyring` v2 y queda ligado al usuario/perfil de Windows que ejecuta la aplicación. Después de reinstalar el sistema, cambiar de PC o iniciar sesión con otro usuario, hay que volver a cargar la credencial desde **Configuración**.
+
+El backend valida el token con `GET /v1/payments/search?limit=1` antes de persistirlo. Si la API responde `401`, el token no se guarda y la pantalla muestra un aviso sanitizado que nunca incluye la credencial ni los headers. El token se lee y se escribe solo dentro del backend; no se registra en logs ni viaja en comandos nuevos.
+
 ### Uso estimado de RAM
 
 ```

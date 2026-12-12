@@ -78,8 +78,8 @@
 	onMount(() => {
 		void cargarEstadoBloqueo();
 		const offEscaneo = crearListenerEscaneo((codigo) => {
-			// En el POS el propio módulo agrega el producto al ticket.
-			if (page.url.pathname === '/' || appState.bloqueado) return;
+			// En POS e Inventario cada módulo gestiona el escaneo localmente.
+			if (page.url.pathname === '/' || page.url.pathname === '/inventario' || appState.bloqueado) return;
 			void consultarPrecio(codigo);
 		});
 		for (const evento of eventosActividad) {

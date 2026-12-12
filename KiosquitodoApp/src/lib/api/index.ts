@@ -5,14 +5,23 @@ import type {
 	CategoriaNueva,
 	CierrePersistido,
 	DevolucionRegistrada,
+	Egreso,
 	EstadoActualizacion,
 	InfoActualizacion,
 	ItemVenta,
+	NuevoEgreso,
 	NuevoProducto,
 	NuevaVenta,
 	Producto,
+	Reposicion,
+	ReposicionStock,
+	ResultadoReposicion,
+	ResultadoReversionReposicion,
 	ResumenCierre,
+	ResumenFinanzas,
 	RutasApp,
+	SaldoPeriodo,
+	TipoPeriodo,
 	Venta
 } from '$lib/types';
 import { ejecutarMock } from './mock';
@@ -229,4 +238,71 @@ export function buscarActualizacion(): Promise<InfoActualizacion | null> {
 /** Descarga, verifica la firma e instala. En Windows la app se reinicia. */
 export function instalarActualizacion(): Promise<string> {
 	return ejecutar<string>('instalar_actualizacion', {});
+}
+
+// ── Finanzas de caja ──────────────────────────────────────────────────────
+
+/** Resumen calculado vs real del período que contiene `referencia`. */
+export function resumenFinanzas(
+	tipo: TipoPeriodo,
+	referencia: string
+): Promise<ResumenFinanzas> {
+	return ejecutar<ResumenFinanzas>('resumen_finanzas', { tipo, referencia });
+}
+
+/** Guarda el saldo inicial y/o real del período (upsert). */
+export function guardarSaldoPeriodo(saldo: SaldoPeriodo): Promise<SaldoPeriodo> {
+	return ejecutar<SaldoPeriodo>('guardar_saldo_periodo', { saldo });
+}
+
+/** Lista los egresos del período que contiene `referencia`. */
+export function listarEgresosPeriodo(
+	tipo: TipoPeriodo,
+	referencia: string
+): Promise<Egreso[]> {
+	return ejecutar<Egreso[]>('listar_egresos_periodo', { tipo, referencia });
+}
+
+/**
+ * Crea un egreso manual. Si `permitirDuplicado` es falso y hay un egreso
+ * parecido (monto/fecha o detalle/fecha cercanos), el backend devuelve un
+ * error para que la UI pida confirmación.
+ */
+export function crearEgreso(
+	nuevo: NuevoEgreso,
+	permitirDuplicado = false
+): Promise<Egreso> {
+	return ejecutar<Egreso>('crear_egreso', {
+		nuevo,
+		permitir_duplicado: permitirDuplicado
+	});
+}
+
+/** Elimina un egreso manual; los automáticos se gestionan desde Inventario. */
+export function eliminarEgreso(id: number): Promise<void> {
+	return ejecutar<void>('eliminar_egreso', { id });
+}
+
+/** Busca un egreso parecido por monto o detalle en fechas cercanas. */
+export function buscarEgresoSimilar(
+	monto: number,
+	fecha: string,
+	detalle = ''
+): Promise<Egreso | null> {
+	return ejecutar<Egreso | null>('buscar_egreso_similar', { monto, fecha, detalle });
+}
+
+/** Repone stock y genera el egreso automático vinculado (si hay costo). */
+export function reponerStock(datos: ReposicionStock): Promise<ResultadoReposicion> {
+	return ejecutar<ResultadoReposicion>('reponer_stock', { datos });
+}
+
+export function listarReposiciones(limite = 50): Promise<Reposicion[]> {
+	return ejecutar<Reposicion[]>('listar_reposiciones', { limite });
+}
+
+export function revertirReposicion(movimientoStockId: number): Promise<ResultadoReversionReposicion> {
+	return ejecutar<ResultadoReversionReposicion>('revertir_reposicion', {
+		movimiento_stock_id: movimientoStockId
+	});
 }

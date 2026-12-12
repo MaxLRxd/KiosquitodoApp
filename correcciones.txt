@@ -1,4 +1,9 @@
-CORRECCIÓNES: a la hora de actualizar stock de un producto, debe dar la opción de escanear con el lector de codigo de barras.
+CORRECCIÓNES:
+1. a la hora de actualizar stock de un producto, debe dar la opción de escanear con el lector de codigo de barras.
+Agregar secciones:
+2. poder ingresar el dinero neto con el que se cuenta para pdoer hacer calculos como por ejemplo: diferencia entre lo que se tenia y lo que se tiene al final de un dia/semana/mes/trimestre/cuatrimestre;
+3. Una sección donde se pueda registrar los egresos de dinero, con la cantidad, el detalle(proveedores, u otro, es algo que el usuario puede agregar a sug gusto, un textbox sin mas) y la fecha del egreso.(esto obviamente con su respectiva implementacion para cuando los egresos son en mercado pago).
+En la base de datos debe haber una relacion entre el precio de compra de un producto y tomarlo como un egreso automaticamente al reponer el stock, ver como manejarlo para que no haya un registro de egresos duplicados, ya que el usuario puede agregar stock desde su respectivo apartado y se agregaroa como egreso automaticamente, y luego, agregar desde la seccion de gastos/egresos que se gastaron X pesos (Porque seria el gasto de reponer dicho stock) y terminaria teniendo un mismo registro duplicado.
 
 Puntos a cuidar que ya tenés anotados en el SPEC y conviene no aflojar:
 

@@ -51,15 +51,19 @@ impl VentaSqlite {
              VALUES (?1, ?2, ?3, ?4)",
         )?;
         for item in items {
-            stmt.execute(params![venta_id, item.producto_id, item.cantidad, item.precio_unitario])?;
+            stmt.execute(params![
+                venta_id,
+                item.producto_id,
+                item.cantidad,
+                item.precio_unitario
+            ])?;
         }
         Ok(())
     }
 
     /// Descuenta el stock de cada producto dentro de la transacción (R9).
     fn descontar_stock(tx: &Connection, items: &[VentaItem]) -> AppResult<()> {
-        let mut stmt =
-            tx.prepare("UPDATE productos SET stock = stock - ?1 WHERE id = ?2")?;
+        let mut stmt = tx.prepare("UPDATE productos SET stock = stock - ?1 WHERE id = ?2")?;
         for item in items {
             // Verificar stock disponible antes de descontar
             let stock: i64 = tx
@@ -69,7 +73,9 @@ impl VentaSqlite {
                     |r| r.get(0),
                 )
                 .optional()?
-                .ok_or_else(|| AppError::from(format!("Producto {} no existe", item.producto_id)))?;
+                .ok_or_else(|| {
+                    AppError::from(format!("Producto {} no existe", item.producto_id))
+                })?;
 
             if stock < item.cantidad {
                 return Err(AppError::from(format!(
@@ -84,7 +90,12 @@ impl VentaSqlite {
                 "INSERT INTO movimientos_stock \
                  (producto_id, tipo, delta, stock_anterior, stock_nuevo) \
                  VALUES (?1, 'venta', ?2, ?3, ?4)",
-                params![item.producto_id, -item.cantidad, stock, stock - item.cantidad],
+                params![
+                    item.producto_id,
+                    -item.cantidad,
+                    stock,
+                    stock - item.cantidad
+                ],
             )?;
         }
         Ok(())
@@ -117,8 +128,11 @@ impl VentaRepo for VentaSqlite {
         Self::descontar_stock(&tx, &venta.items)?;
 
         // Capturar la hora asignada por la BD antes del commit
-        let hora: String = tx
-            .query_row("SELECT hora FROM ventas WHERE id = ?1", params![venta_id], |r| r.get(0))?;
+        let hora: String = tx.query_row(
+            "SELECT hora FROM ventas WHERE id = ?1",
+            params![venta_id],
+            |r| r.get(0),
+        )?;
 
         tx.commit()?;
 
@@ -174,11 +188,15 @@ impl VentaRepo for VentaSqlite {
                 ventas.push(fila_a_venta(row)?);
             }
             if let Some(producto_id) = row.get::<_, Option<i64>>(7)? {
-                ventas.last_mut().expect("venta recién insertada").items.push(VentaItem {
-                    producto_id,
-                    cantidad: row.get(8)?,
-                    precio_unitario: row.get(9)?,
-                });
+                ventas
+                    .last_mut()
+                    .expect("venta recién insertada")
+                    .items
+                    .push(VentaItem {
+                        producto_id,
+                        cantidad: row.get(8)?,
+                        precio_unitario: row.get(9)?,
+                    });
             }
         }
         Ok(ventas)
@@ -302,9 +320,7 @@ impl VentaRepo for VentaSqlite {
                  (devolucion_id, venta_item_id, cantidad, monto_devuelto) \
                  VALUES (?1, ?2, ?3, ?4)",
             )?;
-            let mut upd = tx.prepare(
-                "UPDATE productos SET stock = stock + ?1 WHERE id = ?2",
-            )?;
+            let mut upd = tx.prepare("UPDATE productos SET stock = stock + ?1 WHERE id = ?2")?;
             let mut mov = tx.prepare(
                 "INSERT INTO movimientos_stock \
                  (producto_id, tipo, delta, stock_anterior, stock_nuevo, devolucion_id) \
@@ -432,11 +448,21 @@ mod tests {
         let p2 = crear_producto(&productos, 2);
 
         let items = vec![
-            VentaItem { producto_id: p1.id, cantidad: 3, precio_unitario: 1000 },
-            VentaItem { producto_id: p2.id, cantidad: 1, precio_unitario: 1500 },
+            VentaItem {
+                producto_id: p1.id,
+                cantidad: 3,
+                precio_unitario: 1000,
+            },
+            VentaItem {
+                producto_id: p2.id,
+                cantidad: 1,
+                precio_unitario: 1500,
+            },
         ];
 
-        let venta = ventas.crear_venta_transaccional(&nueva_venta(items)).unwrap();
+        let venta = ventas
+            .crear_venta_transaccional(&nueva_venta(items))
+            .unwrap();
         assert!(venta.id > 0);
         assert_eq!(venta.total, 4500);
 
@@ -452,7 +478,11 @@ mod tests {
         let (ventas, productos) = setup();
         let p1 = crear_producto(&productos, 1); // stock 10
 
-        let items = vec![VentaItem { producto_id: p1.id, cantidad: 999, precio_unitario: 100 }];
+        let items = vec![VentaItem {
+            producto_id: p1.id,
+            cantidad: 999,
+            precio_unitario: 100,
+        }];
         let res = ventas.crear_venta_transaccional(&nueva_venta(items));
         assert!(res.is_err());
 
@@ -469,8 +499,14 @@ mod tests {
         let (ventas, productos) = setup();
         let p1 = crear_producto(&productos, 1);
 
-        let items = vec![VentaItem { producto_id: p1.id, cantidad: 2, precio_unitario: 750 }];
-        let venta = ventas.crear_venta_transaccional(&nueva_venta(items)).unwrap();
+        let items = vec![VentaItem {
+            producto_id: p1.id,
+            cantidad: 2,
+            precio_unitario: 750,
+        }];
+        let venta = ventas
+            .crear_venta_transaccional(&nueva_venta(items))
+            .unwrap();
 
         let obtenida = ventas.obtener_venta(venta.id).unwrap().unwrap();
         assert_eq!(obtenida.items.len(), 1);
@@ -487,15 +523,25 @@ mod tests {
         // Venta con dos ítems (verifica el agrupado del JOIN)
         ventas
             .crear_venta_transaccional(&nueva_venta(vec![
-                VentaItem { producto_id: p1.id, cantidad: 2, precio_unitario: 500 },
-                VentaItem { producto_id: p2.id, cantidad: 1, precio_unitario: 700 },
+                VentaItem {
+                    producto_id: p1.id,
+                    cantidad: 2,
+                    precio_unitario: 500,
+                },
+                VentaItem {
+                    producto_id: p2.id,
+                    cantidad: 1,
+                    precio_unitario: 700,
+                },
             ]))
             .unwrap();
         // Venta con un ítem
         ventas
-            .crear_venta_transaccional(
-                &nueva_venta(vec![VentaItem { producto_id: p1.id, cantidad: 1, precio_unitario: 500 }]),
-            )
+            .crear_venta_transaccional(&nueva_venta(vec![VentaItem {
+                producto_id: p1.id,
+                cantidad: 1,
+                precio_unitario: 500,
+            }]))
             .unwrap();
 
         let hoy = chrono::Local::now().format("%Y-%m-%d").to_string();
@@ -516,12 +562,24 @@ mod tests {
         let (ventas, productos) = setup();
         let p1 = crear_producto(&productos, 1); // stock 10
 
-        let items = vec![VentaItem { producto_id: p1.id, cantidad: 4, precio_unitario: 1000 }];
-        let venta = ventas.crear_venta_transaccional(&nueva_venta(items)).unwrap();
+        let items = vec![VentaItem {
+            producto_id: p1.id,
+            cantidad: 4,
+            precio_unitario: 1000,
+        }];
+        let venta = ventas
+            .crear_venta_transaccional(&nueva_venta(items))
+            .unwrap();
 
         // Devolver 2 unidades
-        let dev_items = vec![VentaItem { producto_id: p1.id, cantidad: 2, precio_unitario: 1000 }];
-        ventas.crear_devolucion(venta.id, &dev_items, Some("no le gustó")).unwrap();
+        let dev_items = vec![VentaItem {
+            producto_id: p1.id,
+            cantidad: 2,
+            precio_unitario: 1000,
+        }];
+        ventas
+            .crear_devolucion(venta.id, &dev_items, Some("no le gustó"))
+            .unwrap();
 
         let p1_act = productos.buscar_por_id(p1.id).unwrap().unwrap();
         assert_eq!(p1_act.stock, 8); // 10 - 4 + 2
@@ -583,13 +641,23 @@ mod tests {
             .crear_devolucion(
                 venta.id,
                 &[
-                    VentaItem { producto_id: p1.id, cantidad: 2, precio_unitario: 5000 },
-                    VentaItem { producto_id: p1.id, cantidad: 2, precio_unitario: 5000 },
+                    VentaItem {
+                        producto_id: p1.id,
+                        cantidad: 2,
+                        precio_unitario: 5000,
+                    },
+                    VentaItem {
+                        producto_id: p1.id,
+                        cantidad: 2,
+                        precio_unitario: 5000,
+                    },
                 ],
                 None,
             )
             .unwrap_err();
-        assert!(error.to_string().contains("No se puede devolver 4 unidades"));
+        assert!(error
+            .to_string()
+            .contains("No se puede devolver 4 unidades"));
         assert_eq!(productos.buscar_por_id(p1.id).unwrap().unwrap().stock, 8);
         assert!(ventas.listar_devoluciones().unwrap().is_empty());
     }
@@ -600,8 +668,16 @@ mod tests {
         let p1 = crear_producto(&productos, 1);
         let venta = ventas
             .crear_venta_transaccional(&nueva_venta(vec![
-                VentaItem { producto_id: p1.id, cantidad: 1, precio_unitario: 1000 },
-                VentaItem { producto_id: p1.id, cantidad: 1, precio_unitario: 2000 },
+                VentaItem {
+                    producto_id: p1.id,
+                    cantidad: 1,
+                    precio_unitario: 1000,
+                },
+                VentaItem {
+                    producto_id: p1.id,
+                    cantidad: 1,
+                    precio_unitario: 2000,
+                },
             ]))
             .unwrap();
 
@@ -681,15 +757,21 @@ mod tests {
         let p1 = crear_producto(&productos, 1);
 
         let venta = ventas
-            .crear_venta_transaccional(
-                &nueva_venta(vec![VentaItem { producto_id: p1.id, cantidad: 2, precio_unitario: 100 }]),
-            )
+            .crear_venta_transaccional(&nueva_venta(vec![VentaItem {
+                producto_id: p1.id,
+                cantidad: 2,
+                precio_unitario: 100,
+            }]))
             .unwrap();
 
         ventas
             .crear_devolucion(
                 venta.id,
-                &[VentaItem { producto_id: p1.id, cantidad: 1, precio_unitario: 100 }],
+                &[VentaItem {
+                    producto_id: p1.id,
+                    cantidad: 1,
+                    precio_unitario: 100,
+                }],
                 None,
             )
             .unwrap();

@@ -56,14 +56,12 @@ fn construir(app: &AppHandle, endpoint: &str) -> AppResult<tauri_plugin_updater:
 }
 
 /// Consulta el manifiesto y devuelve la versión nueva, si existe.
-pub async fn buscar(
-    app: &AppHandle,
-    endpoint: &str,
-) -> AppResult<Option<InfoActualizacion>> {
+pub async fn buscar(app: &AppHandle, endpoint: &str) -> AppResult<Option<InfoActualizacion>> {
     let updater = construir(app, endpoint)?;
-    let update = updater.check().await.map_err(|e| {
-        AppError::Tauri(format!("No se pudo consultar actualizaciones: {e}"))
-    })?;
+    let update = updater
+        .check()
+        .await
+        .map_err(|e| AppError::Tauri(format!("No se pudo consultar actualizaciones: {e}")))?;
     Ok(update.map(|actualizacion| InfoActualizacion {
         version_actual: actualizacion.current_version,
         version_nueva: actualizacion.version.to_string(),
@@ -109,7 +107,9 @@ pub async fn instalar(app: &AppHandle, endpoint: &str) -> AppResult<String> {
         )
         .await
         .map_err(|e| {
-            AppError::Tauri(format!("No se pudo descargar o instalar la actualización: {e}"))
+            AppError::Tauri(format!(
+                "No se pudo descargar o instalar la actualización: {e}"
+            ))
         })?;
 
     Ok(version)

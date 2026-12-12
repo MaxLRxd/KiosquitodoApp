@@ -148,8 +148,7 @@ pub fn validar_venta(
 /// `costos` es un mapa `producto_id → precio_costo`; los productos sin costo
 /// registrado aportan 0 al margen.
 pub fn calcular_margen(items: &[VentaItem], costos: &[(i64, i64)]) -> i64 {
-    let costo_por_producto: std::collections::HashMap<i64, i64> =
-        costos.iter().copied().collect();
+    let costo_por_producto: std::collections::HashMap<i64, i64> = costos.iter().copied().collect();
 
     items
         .iter()

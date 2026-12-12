@@ -2,6 +2,7 @@
 
 pub mod cierre;
 pub mod conciliacion;
+pub mod finanzas;
 pub mod pago;
 pub mod producto;
 pub mod venta;

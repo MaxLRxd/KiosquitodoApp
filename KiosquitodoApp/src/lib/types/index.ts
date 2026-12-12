@@ -5,6 +5,9 @@
  * en la capa de presentación (lib/utils/moneda.ts).
  */
 
+export const MENSAJE_TOKEN_MP_INVALIDO =
+	'Token de Mercado Pago inválido o revocado. Reemplazalo para reanudar la sincronización.';
+
 export interface Producto {
 	id: number;
 	nombre: string;
@@ -133,9 +136,12 @@ export interface MpPago {
 	id: number;
 	mp_id: string;
 	fecha_aprobacion: string | null;
-	monto: number; // centavos
+	monto: number; // centavos (bruto)
+	/** Lo que acredita MP después de comisiones; null si aún no se concilió. */
+	monto_neto?: number | null;
 	descripcion: string | null;
 	venta_id: number | null;
+	conciliado?: boolean;
 }
 
 /** Comando de entrada para registrar una venta (espejo de `NuevaVenta` en Rust). */
@@ -145,4 +151,112 @@ export interface NuevaVenta {
 	monto_efectivo: number; // centavos
 	monto_mp: number; // centavos
 	descripcion_mp?: string | null;
+}
+
+// ── Finanzas de caja ──────────────────────────────────────────────────────
+
+export type TipoPeriodo = 'dia' | 'semana' | 'mes' | 'trimestre' | 'cuatrimestre';
+export type CategoriaEgreso = 'proveedor' | 'servicios' | 'retiro' | 'otros';
+export type MedioEgreso = 'efectivo' | 'mercado_pago';
+
+/** Egreso persistido (espejo de `Egreso` en Rust). */
+export interface Egreso {
+	id: number;
+	fecha: string; // YYYY-MM-DD
+	monto: number; // centavos
+	detalle: string;
+	categoria: CategoriaEgreso;
+	medio: MedioEgreso;
+	/** Con valor = egreso automático generado al reponer stock. */
+	movimiento_stock_id: number | null;
+	creado_en: string;
+}
+
+export interface NuevoEgreso {
+	fecha: string;
+	monto: number;
+	detalle: string;
+	categoria: CategoriaEgreso;
+	medio: MedioEgreso;
+}
+
+/** Saldo inicial y real de un período (espejo de `SaldoPeriodo` en Rust). */
+export interface SaldoPeriodo {
+	tipo: TipoPeriodo;
+	inicio: string; // primer día del período
+	efectivo_inicial: number;
+	mp_inicial: number;
+	efectivo_real: number | null;
+	mp_real: number | null;
+	notas: string | null;
+}
+
+/** Resumen calculado vs real (espejo de `ResumenFinanzas` en Rust). */
+export interface ResumenFinanzas {
+	tipo: TipoPeriodo;
+	inicio: string;
+	fin: string;
+	efectivo_inicial: number;
+	mp_inicial: number;
+	ventas_efectivo: number;
+	ventas_mp: number;
+	devoluciones_efectivo: number;
+	devoluciones_mp: number;
+	egresos_efectivo: number;
+	egresos_mp: number;
+	mp_acreditado: number;
+	comisiones_mp: number;
+	efectivo_calculado: number;
+	mp_calculado: number;
+	total_calculado: number;
+	efectivo_real: number | null;
+	mp_real: number | null;
+	total_real: number | null;
+	diferencia_efectivo: number | null;
+	diferencia_mp: number | null;
+	diferencia_total: number | null;
+	cantidad_ventas: number;
+	cantidad_egresos: number;
+	notas: string | null;
+	/** El inicial se calculó desde el último saldo registrado. */
+	inicial_automatico: boolean;
+}
+
+/** Reposición de stock con egreso automático (espejo de `ReposicionStock`). */
+export interface ReposicionStock {
+	producto_id: number;
+	cantidad: number;
+	costo_unitario: number; // centavos; 0 = sin egreso
+	detalle: string;
+	fecha: string;
+	medio: MedioEgreso;
+	operador: string | null;
+	/** Confirma que una reposición con costo 0 no genera egreso. */
+	confirmar_sin_costo?: boolean;
+}
+
+export interface ResultadoReposicion {
+	movimiento_stock_id: number;
+	stock_nuevo: number;
+	egreso: Egreso | null;
+}
+
+export interface Reposicion {
+	movimiento_stock_id: number;
+	producto_id: number;
+	producto_nombre: string;
+	cantidad: number;
+	costo_unitario: number;
+	detalle: string;
+	fecha: string;
+	medio: MedioEgreso;
+	operador: string | null;
+	egreso_id: number | null;
+	creado_en: string;
+}
+
+export interface ResultadoReversionReposicion {
+	movimiento_stock_id: number;
+	stock_nuevo: number;
+	egreso_eliminado: boolean;
 }

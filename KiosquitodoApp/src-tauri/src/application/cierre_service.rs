@@ -252,7 +252,9 @@ mod tests {
         s.cerrar_caja("2026-09-10").unwrap();
         assert!(s.esta_cerrado("2026-09-10").unwrap());
         assert_eq!(
-            s.validar_caja_abierta("2026-09-10").unwrap_err().to_string(),
+            s.validar_caja_abierta("2026-09-10")
+                .unwrap_err()
+                .to_string(),
             format!("Regla de negocio: {MENSAJE_CAJA_CERRADA}")
         );
 
@@ -274,9 +276,7 @@ mod tests {
         );
 
         s.reabrir_caja("2026-09-10").unwrap();
-        assert!(s
-            .validar_caja_abierta_para_devolucion("2026-09-10")
-            .is_ok());
+        assert!(s.validar_caja_abierta_para_devolucion("2026-09-10").is_ok());
     }
 
     #[test]

@@ -1,4 +1,4 @@
-﻿//! Comandos Tauri del módulo inventario (productos y stock).
+//! Comandos Tauri del módulo inventario (productos y stock).
 //!
 //! Cada command es un envoltorio fino: resuelve el repo SQLite desde el
 //! `DbConn` compartido, construye el servicio y delega. Los errores se
@@ -6,17 +6,14 @@
 
 use crate::application::producto_service::ProductoService;
 use crate::domain::producto::{Categoria, NuevoProducto, Producto};
-use crate::infrastructure::db::DbConn;
 use crate::infrastructure::db::repos::ProductoSqlite;
+use crate::infrastructure::db::DbConn;
 use crate::ports::producto_repo::CategoriaRepo;
 use tauri::State;
 
 /// Crear un producto en el inventario (valida reglas, R9).
 #[tauri::command]
-pub fn crear_producto(
-    db: State<'_, DbConn>,
-    nuevo: NuevoProducto,
-) -> Result<Producto, String> {
+pub fn crear_producto(db: State<'_, DbConn>, nuevo: NuevoProducto) -> Result<Producto, String> {
     let repo = ProductoSqlite::new(db.inner().clone());
     ProductoService::new(repo)
         .crear_producto(&nuevo)
@@ -44,7 +41,11 @@ pub fn listar_productos(
 /// Convierte `(offset, limite)` con base 0 a `(pagina, tam_pagina)` con base 1.
 fn traducir_paginacion(offset: i64, limite: i64) -> (i64, i64) {
     let tam_pagina = limite.max(1);
-    let pagina = if offset > 0 { offset / tam_pagina + 1 } else { 1 };
+    let pagina = if offset > 0 {
+        offset / tam_pagina + 1
+    } else {
+        1
+    };
     (pagina, tam_pagina)
 }
 
@@ -62,10 +63,7 @@ pub fn buscar_producto_por_barcode(
 
 /// Actualiza los campos editables de un producto.
 #[tauri::command]
-pub fn actualizar_producto(
-    db: State<'_, DbConn>,
-    producto: Producto,
-) -> Result<(), String> {
+pub fn actualizar_producto(db: State<'_, DbConn>, producto: Producto) -> Result<(), String> {
     let repo = ProductoSqlite::new(db.inner().clone());
     ProductoService::new(repo)
         .actualizar_producto(&producto)
@@ -105,10 +103,7 @@ pub fn listar_categorias(db: State<'_, DbConn>) -> Result<Vec<Categoria>, String
 
 /// Crea una categoría (nombre único).
 #[tauri::command]
-pub fn crear_categoria(
-    db: State<'_, DbConn>,
-    nueva: CategoriaNueva,
-) -> Result<Categoria, String> {
+pub fn crear_categoria(db: State<'_, DbConn>, nueva: CategoriaNueva) -> Result<Categoria, String> {
     let repo = ProductoSqlite::new(db.inner().clone());
     repo.crear_categoria(&nueva.nombre, nueva.color.as_deref())
         .map_err(|e| e.to_string())

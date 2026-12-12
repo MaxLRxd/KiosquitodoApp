@@ -207,7 +207,11 @@ mod tests {
         )
     }
 
-    fn crear_producto(p: &ProductoSqlite, nombre: &str, precio: i64) -> crate::domain::producto::Producto {
+    fn crear_producto(
+        p: &ProductoSqlite,
+        nombre: &str,
+        precio: i64,
+    ) -> crate::domain::producto::Producto {
         p.crear_producto(&NuevoProducto {
             nombre: nombre.to_string(),
             barcode: None,
@@ -232,7 +236,11 @@ mod tests {
         // Venta en efectivo
         ventas
             .crear_venta_transaccional(&NuevaVenta {
-                items: vec![VentaItem { producto_id: p1.id, cantidad: 2, precio_unitario: 1500 }],
+                items: vec![VentaItem {
+                    producto_id: p1.id,
+                    cantidad: 2,
+                    precio_unitario: 1500,
+                }],
                 medio_pago: MedioPago::Efectivo,
                 monto_efectivo: 3000,
                 monto_mp: 0,
@@ -243,7 +251,11 @@ mod tests {
         // Venta en MP
         ventas
             .crear_venta_transaccional(&NuevaVenta {
-                items: vec![VentaItem { producto_id: p2.id, cantidad: 1, precio_unitario: 2000 }],
+                items: vec![VentaItem {
+                    producto_id: p2.id,
+                    cantidad: 1,
+                    precio_unitario: 2000,
+                }],
                 medio_pago: MedioPago::MercadoPago,
                 monto_efectivo: 0,
                 monto_mp: 2000,
@@ -302,7 +314,11 @@ mod tests {
             precio_unitario: 1000,
         };
         ventas
-            .crear_devolucion(venta_efectivo.id, &[item_devuelto.clone()], None)
+            .crear_devolucion(
+                venta_efectivo.id,
+                std::slice::from_ref(&item_devuelto),
+                None,
+            )
             .unwrap();
         ventas
             .crear_devolucion(venta_mp.id, &[item_devuelto], None)
@@ -367,7 +383,11 @@ mod tests {
         // Venta registrada en MP por 1000
         ventas
             .crear_venta_transaccional(&NuevaVenta {
-                items: vec![VentaItem { producto_id: p.id, cantidad: 1, precio_unitario: 1000 }],
+                items: vec![VentaItem {
+                    producto_id: p.id,
+                    cantidad: 1,
+                    precio_unitario: 1000,
+                }],
                 medio_pago: MedioPago::MercadoPago,
                 monto_efectivo: 0,
                 monto_mp: 1000,
@@ -380,12 +400,12 @@ mod tests {
             .upsert_pago(&crate::domain::pago::PagoMp {
                 id: 0,
                 mp_id: "delta_test".to_string(),
-                fecha_aprobacion: Some(
-                    chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string(),
-                ),
+                fecha_aprobacion: Some(chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()),
                 monto: 1500,
+                monto_neto: Some(1500),
                 descripcion: None,
                 venta_id: None,
+                conciliado: false,
             })
             .unwrap();
 

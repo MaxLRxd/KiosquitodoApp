@@ -60,11 +60,39 @@ pub fn carpeta_datos_proyecto() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("datos-pruebas"))
 }
 
+/// Carpeta de datos de la app instalada (`%APPDATA%/KiosquitodoApp/`).
+///
+/// No depende de la ruta de compilación, así que funciona en cualquier PC.
+/// Solo se compila en release o en tests (en dev se usa la carpeta del repo).
+#[cfg(any(not(debug_assertions), test))]
+fn carpeta_datos_release() -> PathBuf {
+    let appdata = std::env::var("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| dirs_home().join("AppData").join("Roaming"));
+    appdata.join("KiosquitodoApp")
+}
+
+/// Carpeta de datos según el modo de compilación.
+///
+/// - `debug`: `<repo>/datos-pruebas/` para inspeccionar la BD en desarrollo.
+/// - `release`: `%APPDATA%/KiosquitodoApp/`, independiente de la máquina de
+///   desarrollo, para que el instalador funcione en producción.
+fn carpeta_datos_app() -> PathBuf {
+    #[cfg(debug_assertions)]
+    {
+        carpeta_datos_proyecto()
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        carpeta_datos_release()
+    }
+}
+
 /// Rutas resueltas del sistema de archivos. Se crean al inicio y no cambian.
 #[derive(Debug, Clone)]
 pub struct AppConfig {
-    /// Directorio de datos de la app. En dev: `<repo>/datos-pruebas/`
-    /// (temporalmente; en release debería volver a `%APPDATA%/KiosquitodoApp/`).
+    /// Directorio de datos de la app. En dev: `<repo>/datos-pruebas/`;
+    /// en release: `%APPDATA%/KiosquitodoApp/`.
     pub data_dir: PathBuf,
     /// Directorio de backups (`%USERPROFILE%/Documents/KioscoBackups/`)
     pub backup_dir: PathBuf,
@@ -80,9 +108,9 @@ impl AppConfig {
     pub fn resolver() -> Result<Self, std::io::Error> {
         let home = dirs_home();
 
-        // Modo desarrollo: la BD vive en la raíz del proyecto para poder
-        // inspeccionarla y verificar la persistencia (ver `carpeta_datos_proyecto`).
-        let data_dir = carpeta_datos_proyecto();
+        // En dev la BD vive en la raíz del proyecto; en release, en %APPDATA%,
+        // para no depender de la ruta de la máquina que compiló.
+        let data_dir = carpeta_datos_app();
         let backup_dir = home.join("Documents").join("KioscoBackups");
         let log_dir = home.join("KiosquitodoApp").join("logs");
 
@@ -125,11 +153,11 @@ mod tests {
         assert_eq!(defaults::SYNC_INTERVALO_MINUTOS, 15);
         // Bloqueo por inactividad a los 5 minutos, con sonidos activos
         assert_eq!(defaults::INACTIVIDAD_MINUTOS_DEFAULT, 5);
-        assert!(defaults::SONIDOS_ACTIVOS_DEFAULT);
+        const _: () = assert!(defaults::SONIDOS_ACTIVOS_DEFAULT);
         // Auto-update apuntando al manifiesto de releases del repositorio
         assert!(defaults::ACTUALIZACIONES_URL_DEFAULT.starts_with("https://"));
         assert!(defaults::ACTUALIZACIONES_URL_DEFAULT.ends_with("/latest.json"));
-        assert!(defaults::ACTUALIZACIONES_AUTO_DEFAULT);
+        const _: () = assert!(defaults::ACTUALIZACIONES_AUTO_DEFAULT);
     }
 
     #[test]
@@ -139,6 +167,20 @@ mod tests {
         let config = AppConfig::resolver().expect("No se pudieron resolver rutas");
         assert!(config.db_path.to_string_lossy().contains("kiosco.db"));
         assert!(config.log_dir.to_string_lossy().contains("logs"));
+    }
+
+    #[test]
+    fn carpeta_release_usa_appdata_y_no_la_ruta_de_compilacion() {
+        let ruta = carpeta_datos_release();
+        assert_eq!(
+            ruta.file_name().unwrap().to_string_lossy(),
+            "KiosquitodoApp"
+        );
+        let texto = ruta.to_string_lossy().to_lowercase();
+        assert!(!texto.contains("datos-pruebas"));
+        if std::env::var("APPDATA").is_ok() {
+            assert!(texto.contains("appdata"));
+        }
     }
 
     #[test]

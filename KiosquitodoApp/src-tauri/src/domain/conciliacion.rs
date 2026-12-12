@@ -51,8 +51,8 @@ pub fn estado_conciliacion(
 /// Regla R7: un candidato matchea si el monto coincide con tolerancia de
 /// ±100 centavos Y el tiempo difiere en a lo sumo ±600 segundos (10 min).
 pub fn es_candidato_valido(candidato: &Candidato) -> bool {
-    let monto_ok = (candidato.monto_venta - candidato.monto_pago).abs()
-        <= defaults::MATCHING_MONTO_TOLERANCIA;
+    let monto_ok =
+        (candidato.monto_venta - candidato.monto_pago).abs() <= defaults::MATCHING_MONTO_TOLERANCIA;
     let tiempo_ok = candidato.delta_segundos.abs() <= defaults::MATCHING_VENTANA_SEGUNDOS;
     monto_ok && tiempo_ok
 }

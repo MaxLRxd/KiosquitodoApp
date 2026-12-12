@@ -27,10 +27,26 @@ pub struct PagoMp {
     pub fecha_aprobacion: Option<String>,
     /// Monto en centavos (`(transaction_amount * 100.0).round() as i64`, R6).
     pub monto: i64,
+    pub monto_neto: Option<i64>,
     /// Descripción que ingresó el pagador.
     pub descripcion: Option<String>,
     /// Venta vinculada (null durante la importación inicial).
     pub venta_id: Option<i64>,
+    pub conciliado: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct MpDetalleTransaccion {
+    #[serde(default)]
+    pub net_received_amount: Option<f64>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct MpDetalleComision {
+    #[serde(default)]
+    pub amount: f64,
+    #[serde(default)]
+    pub fee_payer: String,
 }
 
 /// Respuesta cruda de la API de MP para un pago individual.
@@ -41,6 +57,10 @@ pub struct MpPagoApi {
     #[serde(default)]
     pub date_approved: Option<String>,
     pub transaction_amount: f64,
+    #[serde(default)]
+    pub transaction_details: Option<MpDetalleTransaccion>,
+    #[serde(default)]
+    pub fee_details: Vec<MpDetalleComision>,
     #[serde(default)]
     pub description: Option<String>,
     pub status: String,
@@ -57,6 +77,24 @@ pub fn es_elegible(status: &str, status_detail: &str) -> bool {
 /// redondeo para absorber ruido de punto flotante (1500.0000001 → 1500).
 pub fn a_centavos(transaction_amount: f64) -> i64 {
     (transaction_amount * 100.0).round() as i64
+}
+
+pub fn monto_neto_desde_api(pago: &MpPagoApi) -> i64 {
+    let bruto = a_centavos(pago.transaction_amount);
+    if let Some(neto) = pago
+        .transaction_details
+        .as_ref()
+        .and_then(|detalle| detalle.net_received_amount)
+    {
+        return a_centavos(neto);
+    }
+    let comisiones: i64 = pago
+        .fee_details
+        .iter()
+        .filter(|fee| fee.fee_payer == "collector")
+        .map(|fee| a_centavos(fee.amount))
+        .sum();
+    (bruto - comisiones).max(0)
 }
 
 /// Normaliza el timestamp de aprobación de MP (ISO 8601 con offset, ej.
@@ -94,8 +132,10 @@ pub fn desde_api(pago: MpPagoApi) -> Option<PagoMp> {
         mp_id: pago.id.to_string(),
         fecha_aprobacion: pago.date_approved.as_deref().map(normalizar_fecha_utc),
         monto: a_centavos(pago.transaction_amount),
+        monto_neto: Some(monto_neto_desde_api(&pago)),
         descripcion: pago.description,
         venta_id: None,
+        conciliado: false,
     })
 }
 
@@ -110,6 +150,8 @@ mod tests {
             id,
             date_approved: Some("2026-09-07T10:30:00.000-03:00".to_string()),
             transaction_amount: monto,
+            transaction_details: None,
+            fee_details: Vec::new(),
             description: Some("Compra kiosco".to_string()),
             status: status.to_string(),
             status_detail: status_detail.to_string(),
@@ -137,7 +179,9 @@ mod tests {
         let p = desde_api(pago_api(42, 15.00, "approved", "accredited")).unwrap();
         assert_eq!(p.mp_id, "42");
         assert_eq!(p.monto, 1500);
+        assert_eq!(p.monto_neto, Some(1500));
         assert_eq!(p.venta_id, None);
+        assert!(!p.conciliado);
     }
 
     #[test]
@@ -179,5 +223,40 @@ mod tests {
             "2026-09-07T10:30:00Z"
         );
         assert_eq!(normalizar_fecha_utc("no-es-fecha"), "no-es-fecha");
+    }
+
+    #[test]
+    fn monto_neto_usa_transaction_details_cuando_viene() {
+        let mut api = pago_api(46, 100.0, "approved", "accredited");
+        api.transaction_details = Some(MpDetalleTransaccion {
+            net_received_amount: Some(94.53),
+        });
+        assert_eq!(monto_neto_desde_api(&api), 9453);
+    }
+
+    #[test]
+    fn monto_neto_resta_comisiones_del_collector() {
+        let mut api = pago_api(47, 100.0, "approved", "accredited");
+        api.fee_details = vec![
+            MpDetalleComision {
+                amount: 5.0,
+                fee_payer: "collector".to_string(),
+            },
+            MpDetalleComision {
+                amount: 2.0,
+                fee_payer: "payer".to_string(),
+            },
+        ];
+        assert_eq!(monto_neto_desde_api(&api), 9500);
+    }
+
+    #[test]
+    fn monto_neto_no_puede_ser_negativo() {
+        let mut api = pago_api(48, 10.0, "approved", "accredited");
+        api.fee_details = vec![MpDetalleComision {
+            amount: 20.0,
+            fee_payer: "collector".to_string(),
+        }];
+        assert_eq!(monto_neto_desde_api(&api), 0);
     }
 }

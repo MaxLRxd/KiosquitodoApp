@@ -79,14 +79,14 @@ describe('Inventario · escáner de stock', () => {
 		render(Page);
 		await abrirBotonFila('Coca-Cola 500ml', 'Stock');
 
-		const campo = screen.getByPlaceholderText(/Lector USB o tipeado/);
+		const campo = screen.getByPlaceholderText(/Escaneá o escribí el código/);
 		await fireEvent.input(campo, { target: { value: '7790000000023' } });
 		await fireEvent.keyDown(campo, { key: 'Enter', cancelable: true });
 
 		await waitFor(() =>
 			expect(screen.getByText(/Agua sin gas 500ml · actual:/)).toBeInTheDocument()
 		);
-		expect(document.activeElement).toBe(screen.getByPlaceholderText(/Lector USB o tipeado/));
+		expect(document.activeElement).toBe(screen.getByPlaceholderText(/Escaneá o escribí el código/));
 	});
 
 	it('cierra el modal con Escape', async () => {
@@ -99,6 +99,27 @@ describe('Inventario · escáner de stock', () => {
 		await waitFor(() =>
 			expect(screen.queryByRole('heading', { name: 'Ajustar stock' })).not.toBeInTheDocument()
 		);
+	});
+
+	it('conserva el código escaneado en el campo de código de barras del producto', async () => {
+		render(Page);
+		await screen.findByText('Coca-Cola 500ml');
+		await fireEvent.click(screen.getByRole('button', { name: '+ Nuevo producto' }));
+
+		const campo = screen.getByLabelText(/Código de barras/) as HTMLInputElement;
+		campo.focus();
+		for (const caracter of '7790000000016') {
+			campo.dispatchEvent(
+				new KeyboardEvent('keydown', { key: caracter, bubbles: true, cancelable: true })
+			);
+			campo.value += caracter;
+			await fireEvent.input(campo);
+		}
+		await fireEvent.keyDown(campo, { key: 'Enter', cancelable: true });
+
+		expect(campo).toHaveValue('7790000000016');
+		expect(screen.getByRole('heading', { name: 'Nuevo producto' })).toBeInTheDocument();
+		expect(screen.queryByRole('heading', { name: 'Ajustar stock' })).not.toBeInTheDocument();
 	});
 
 	it('rechaza un costo unitario inválido en la reposición', async () => {

@@ -22,9 +22,6 @@ export function mensajeError(error: unknown): string {
 
 export const appState = $state({
 	toasts: [] as Notificacion[],
-	conectado: true,
-	sincronizando: false,
-	ultimoSyncExitoso: null as boolean | null,
 	// Estado de bloqueo: lo carga y lo gestiona +layout.svelte.
 	pinConfigurado: false,
 	inactividadMinutos: 5,

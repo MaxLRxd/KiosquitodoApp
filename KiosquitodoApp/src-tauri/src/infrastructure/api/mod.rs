@@ -9,6 +9,7 @@
 
 pub mod caja_cmd;
 pub mod config_cmd;
+pub mod fiados_cmd;
 pub mod finanzas_cmd;
 pub mod producto_cmd;
 pub mod updater_cmd;

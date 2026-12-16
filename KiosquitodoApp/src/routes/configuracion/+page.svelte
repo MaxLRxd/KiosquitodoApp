@@ -1,6 +1,5 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { isTauri } from '@tauri-apps/api/core';
 	import {
 		eliminarPin,
 		eliminarTokenMp,
@@ -21,8 +20,6 @@
 	} from '$lib/stores/actualizaciones.svelte';
 	import { MENSAJE_TOKEN_MP_INVALIDO } from '$lib/types';
 	import type { ConfiguracionApp } from '$lib/types';
-
-	const enTauri = isTauri();
 
 	let configuracion = $state<ConfiguracionApp | null>(null);
 	let guardando = $state(false);
@@ -201,9 +198,6 @@
 			<h1 class="page-title mt-1">Configuración</h1>
 			<p class="page-subtitle">Preferencias, acceso y conexiones del kiosco.</p>
 		</div>
-		<span class="badge {enTauri ? 'badge-success' : 'badge-warn'}">
-			{enTauri ? 'App de escritorio' : 'Modo navegador'}
-		</span>
 	</div>
 
 	<section class="card card-pad mt-5">
@@ -360,13 +354,6 @@
 			</span>
 		</div>
 
-		{#if !enTauri}
-			<div class="alert-warn mt-4">
-				Modo navegador: la búsqueda y la instalación se simulan. Probá las actualizaciones en la app
-				de escritorio.
-			</div>
-		{/if}
-
 		{#if configuracion}
 			<div class="mt-5 flex flex-wrap items-center gap-3 border-t border-slate-100 pt-4">
 				<button
@@ -433,17 +420,13 @@
 				<h2 class="section-title">Mercado Pago</h2>
 				<p class="section-subtitle">
 					Ingresá la credencial para consultar los cobros. Se guarda de forma segura y nunca se
-					muestra nuevamente. La sincronización de pagos estará disponible próximamente.
+					muestra nuevamente.
 				</p>
 			</div>
 			<span class="badge {tieneToken ? 'badge-success' : 'badge-neutral'}">
 				{tieneToken ? 'Credencial configurada' : 'Sin credencial'}
 			</span>
 		</div>
-
-		{#if !enTauri}
-			<div class="alert-warn mt-4">Modo navegador: la credencial se guarda solo en memoria.</div>
-		{/if}
 
 		{#if errorToken}
 			<div class="alert-error mt-4" role="alert">{errorToken}</div>

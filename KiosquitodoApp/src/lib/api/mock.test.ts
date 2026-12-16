@@ -9,14 +9,19 @@ import {
 	mockCajaEstaCerrada,
 	mockCerrarCaja,
 	mockCrearCategoria,
+	mockCrearFiado,
+	mockCrearFiados,
 	mockCrearProducto,
+	mockEliminarFiado,
 	mockEliminarProducto,
+	mockListarFiados,
 	mockExportarCierresCsv,
 	mockListarCategorias,
 	mockListarCierres,
 	mockListarDevoluciones,
 	mockListarProductos,
 	mockReabrirCaja,
+	mockRegistrarPagoFiado,
 	mockRegistrarDevolucion,
 	mockRegistrarVenta,
 	mockResumenDiario,
@@ -28,10 +33,13 @@ import type {
 	ConfiguracionApp,
 	Egreso,
 	EstadoActualizacion,
+	Fiado,
 	ItemVenta,
 	NuevoEgreso,
+	NuevoFiado,
 	NuevoProducto,
 	NuevaVenta,
+	PersonaFiados,
 	Reposicion,
 	ReposicionStock,
 	ResultadoReversionReposicion,
@@ -974,5 +982,189 @@ describe('mock: comandos de finanzas', () => {
 				nuevo: egreso({ fecha: '2026-02-30' })
 			})
 		).toThrow(/YYYY-MM-DD/);
+	});
+});
+
+describe('mock: fiados', () => {
+	function fiado(overrides: Partial<NuevoFiado> = {}): NuevoFiado {
+		return {
+			persona: 'Ana',
+			producto_id: 1,
+			cantidad: 2,
+			importe: 360000,
+			fecha: '2026-11-27',
+			...overrides
+		};
+	}
+
+	it('arranca sin fiados', () => {
+		expect(mockListarFiados()).toEqual([]);
+	});
+
+	it('crea un fiado con el nombre del producto y saldo pendiente', () => {
+		const creado = mockCrearFiado(fiado());
+
+		expect(creado.id).toBe(1);
+		expect(creado.persona).toBe('Ana');
+		expect(creado.producto_nombre).toBe('Coca-Cola 500ml');
+		expect(creado.cantidad).toBe(2);
+		expect(creado.importe).toBe(360000);
+		expect(creado.pagado).toBe(0);
+		expect(creado.saldo).toBe(360000);
+		expect(tiendaMock.fiados).toHaveLength(1);
+		// El fiado retira stock del inventario, igual que una venta.
+		expect(tiendaMock.productos.find((p) => p.id === 1)?.stock).toBe(4);
+	});
+
+	it('rechaza un fiado con stock insuficiente sin cambios', () => {
+		const stockPrevio = tiendaMock.productos.find((p) => p.id === 1)!.stock;
+		expect(() =>
+			mockCrearFiado(fiado({ producto_id: 1, cantidad: stockPrevio + 1 }))
+		).toThrow(/Stock insuficiente/);
+		expect(tiendaMock.productos.find((p) => p.id === 1)?.stock).toBe(stockPrevio);
+		expect(tiendaMock.fiados).toHaveLength(0);
+	});
+
+	it('agrupa varios fiados por persona sin distinguir mayúsculas', () => {
+		mockCrearFiado(fiado({ persona: 'Ana', fecha: '2026-11-20', importe: 100000 }));
+		mockCrearFiado(fiado({ persona: 'Beto', fecha: '2026-11-21', importe: 50000 }));
+		mockCrearFiado(fiado({ persona: 'ana', fecha: '2026-11-22', importe: 40000 }));
+
+		const grupos = mockListarFiados();
+		expect(grupos).toHaveLength(2);
+		expect(grupos[0]).toMatchObject({
+			persona: 'Ana',
+			cantidad: 2,
+			total: 140000,
+			pagado: 0,
+			saldo: 140000
+		});
+		// Detalle del grupo: fecha más reciente primero.
+		expect(grupos[0].fiados.map((f) => f.fiado.fecha)).toEqual([
+			'2026-11-22',
+			'2026-11-20'
+		]);
+		expect(grupos[1].persona).toBe('Beto');
+	});
+
+	it('registra pagos parciales y descuenta el saldo', () => {
+		const creado = mockCrearFiado(fiado());
+
+		const primero = mockRegistrarPagoFiado({
+			fiado_id: creado.id,
+			monto: 100000,
+			fecha: '2026-11-28'
+		});
+		expect(primero.fiado.pagado).toBe(100000);
+		expect(primero.fiado.saldo).toBe(260000);
+		expect(primero.pagos).toHaveLength(1);
+
+		const segundo = mockRegistrarPagoFiado({
+			fiado_id: creado.id,
+			monto: 260000,
+			fecha: '2026-11-29'
+		});
+		expect(segundo.fiado.pagado).toBe(360000);
+		expect(segundo.fiado.saldo).toBe(0);
+		expect(mockListarFiados()[0].saldo).toBe(0);
+	});
+
+	it('rechaza un pago mayor al saldo y otro sobre un fiado ya pago', () => {
+		const creado = mockCrearFiado(fiado({ importe: 100000 }));
+
+		expect(() =>
+			mockRegistrarPagoFiado({
+				fiado_id: creado.id,
+				monto: 100001,
+				fecha: '2026-11-28'
+			})
+		).toThrow(/supera el saldo pendiente/);
+
+		mockRegistrarPagoFiado({ fiado_id: creado.id, monto: 100000, fecha: '2026-11-28' });
+		expect(() =>
+			mockRegistrarPagoFiado({ fiado_id: creado.id, monto: 1, fecha: '2026-11-29' })
+		).toThrow(/ya está pago/);
+	});
+
+	it('elimina el fiado, sus pagos y repone el stock', () => {
+		const stockPrevio = tiendaMock.productos.find((p) => p.id === 1)!.stock;
+		const creado = mockCrearFiado(fiado());
+		expect(tiendaMock.productos.find((p) => p.id === 1)?.stock).toBe(stockPrevio - 2);
+		mockRegistrarPagoFiado({ fiado_id: creado.id, monto: 1000, fecha: '2026-11-28' });
+
+		mockEliminarFiado(creado.id);
+		expect(mockListarFiados()).toEqual([]);
+		expect(tiendaMock.pagosFiados).toHaveLength(0);
+		expect(tiendaMock.productos.find((p) => p.id === 1)?.stock).toBe(stockPrevio);
+		expect(() => mockEliminarFiado(creado.id)).toThrow(/no existe/);
+	});
+
+	it('rechaza productos inactivos y fechas inválidas', () => {
+		tiendaMock.productos[0].activo = false;
+		expect(() => mockCrearFiado(fiado())).toThrow(/no existe o está inactivo/);
+		expect(() => mockCrearFiado(fiado({ producto_id: 1, fecha: '2026-02-30' }))).toThrow(
+			/YYYY-MM-DD/
+		);
+	});
+
+	it('crear_fiados registra varios productos del carrito de forma atómica', async () => {
+		const stockCoca = tiendaMock.productos.find((p) => p.id === 1)!.stock;
+		const stockAgua = tiendaMock.productos.find((p) => p.id === 2)!.stock;
+		const creados = await ejecutarMock<Fiado[]>('crear_fiados', {
+			nuevos: [
+				fiado({ persona: 'Ana Pérez', producto_id: 1, cantidad: 1, importe: 180000 }),
+				fiado({ persona: 'Ana Pérez', producto_id: 2, cantidad: 2, importe: 240000 })
+			]
+		});
+		expect(creados).toHaveLength(2);
+		expect(creados[0].persona).toBe('Ana Pérez');
+		expect(tiendaMock.productos.find((p) => p.id === 1)?.stock).toBe(stockCoca - 1);
+		expect(tiendaMock.productos.find((p) => p.id === 2)?.stock).toBe(stockAgua - 2);
+		expect(mockListarFiados()[0]).toMatchObject({
+			persona: 'Ana Pérez',
+			cantidad: 2,
+			total: 420000,
+			saldo: 420000
+		});
+
+		expect(() =>
+			ejecutarMock('crear_fiados', {
+				nuevos: [
+					fiado({ persona: 'Ana Pérez', producto_id: 1, cantidad: 1, importe: 180000 }),
+					fiado({ persona: 'Ana Pérez', producto_id: 999, cantidad: 1, importe: 100000 })
+				]
+			})
+		).toThrow(/no existe o está inactivo/);
+		// La transacción fallida no dejó un fiado ni un descuento a medias.
+		expect(mockListarFiados()[0].cantidad).toBe(2);
+		expect(tiendaMock.fiados).toHaveLength(2);
+		expect(tiendaMock.productos.find((p) => p.id === 1)?.stock).toBe(stockCoca - 1);
+
+		expect(() =>
+			ejecutarMock('crear_fiados', {
+				nuevos: [
+					fiado({ persona: 'Ana Pérez', producto_id: 1, cantidad: 1, importe: 180000 }),
+					fiado({ persona: 'Ana Pérez', producto_id: 2, cantidad: stockAgua + 1, importe: 100000 })
+				]
+			})
+		).toThrow(/Stock insuficiente/);
+		expect(tiendaMock.fiados).toHaveLength(2);
+		expect(tiendaMock.productos.find((p) => p.id === 1)?.stock).toBe(stockCoca - 1);
+		expect(tiendaMock.productos.find((p) => p.id === 2)?.stock).toBe(stockAgua - 2);
+	});
+
+	it('los commands listar_fiados, crear_fiado y registrar_pago_fiado funcionan por IPC', async () => {
+		const creado = await ejecutarMock<Fiado>('crear_fiado', { nuevo: fiado() });
+		const listado = await ejecutarMock<PersonaFiados[]>('listar_fiados', {});
+		expect(listado[0].fiados[0].fiado.id).toBe(creado.id);
+
+		await ejecutarMock('registrar_pago_fiado', {
+			pago: { fiado_id: creado.id, monto: 60000, fecha: '2026-11-28' }
+		});
+		const actualizado = await ejecutarMock<PersonaFiados[]>('listar_fiados', {});
+		expect(actualizado[0].saldo).toBe(300000);
+
+		await ejecutarMock('eliminar_fiado', { id: creado.id });
+		expect(await ejecutarMock<PersonaFiados[]>('listar_fiados', {})).toEqual([]);
 	});
 });

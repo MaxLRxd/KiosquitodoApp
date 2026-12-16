@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import Page from './+page.svelte';
 import { carrito } from '$lib/stores/carrito.svelte';
-import { reiniciarTiendaMock } from '$lib/api/mock';
+import { mockListarFiados, reiniciarTiendaMock, tiendaMock } from '$lib/api/mock';
 
 function escanear(codigo: string): void {
 	for (const caracter of codigo) {
@@ -53,5 +53,45 @@ describe('POS', () => {
 		await new Promise((resolve) => setTimeout(resolve, 80));
 
 		expect(carrito.cantidadItems).toBe(0);
+	});
+
+	it('registra un fiado desde el carrito con nombre y apellido', async () => {
+		render(Page);
+
+		escanear('7790000000016');
+		await waitFor(() => expect(carrito.cantidadItems).toBe(1));
+		const total = carrito.total;
+		const stockPrevio = tiendaMock.productos.find((p) => p.id === 1)!.stock;
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Fiado' }));
+		const nombre = screen.getByPlaceholderText('Ej.: Ana Pérez');
+		await fireEvent.input(nombre, { target: { value: 'Ana Pérez' } });
+		await fireEvent.click(screen.getByRole('button', { name: /Registrar fiado/ }));
+
+		await waitFor(() => expect(mockListarFiados()).toHaveLength(1));
+		const grupo = mockListarFiados()[0];
+		expect(grupo.persona).toBe('Ana Pérez');
+		expect(grupo.saldo).toBe(total);
+		expect(grupo.fiados[0].fiado).toMatchObject({
+			producto_nombre: 'Coca-Cola 500ml',
+			cantidad: 1,
+			importe: total
+		});
+		expect(tiendaMock.productos.find((p) => p.id === 1)?.stock).toBe(stockPrevio - 1);
+		await waitFor(() => expect(carrito.cantidadItems).toBe(0));
+	});
+
+	it('exige nombre y apellido antes de registrar el fiado', async () => {
+		render(Page);
+
+		escanear('7790000000016');
+		await waitFor(() => expect(carrito.cantidadItems).toBe(1));
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Fiado' }));
+		await fireEvent.click(screen.getByRole('button', { name: /Registrar fiado/ }));
+		await new Promise((resolve) => setTimeout(resolve, 50));
+
+		expect(mockListarFiados()).toEqual([]);
+		expect(carrito.cantidadItems).toBe(1);
 	});
 });

@@ -260,3 +260,57 @@ export interface ResultadoReversionReposicion {
 	stock_nuevo: number;
 	egreso_eliminado: boolean;
 }
+
+// ── Fiados ────────────────────────────────────────────────────────────────
+
+/** Fiado persistido con sus totales (espejo de `Fiado` en Rust). */
+export interface Fiado {
+	id: number;
+	persona: string;
+	producto_id: number;
+	producto_nombre: string;
+	cantidad: number;
+	importe: number; // centavos (total, editable)
+	fecha: string; // YYYY-MM-DD
+	pagado: number; // centavos
+	saldo: number; // centavos
+	creado_en: string;
+}
+
+export interface NuevoFiado {
+	persona: string;
+	producto_id: number;
+	cantidad: number;
+	importe: number; // centavos
+	fecha: string;
+}
+
+/** Pago total o parcial aplicado a un fiado. */
+export interface PagoFiado {
+	id: number;
+	fiado_id: number;
+	monto: number; // centavos
+	fecha: string;
+	creado_en: string;
+}
+
+export interface NuevoPagoFiado {
+	fiado_id: number;
+	monto: number;
+	fecha: string;
+}
+
+export interface FiadoConPagos {
+	fiado: Fiado;
+	pagos: PagoFiado[];
+}
+
+/** Grupo de fiados de una misma persona (vista previa del listado). */
+export interface PersonaFiados {
+	persona: string;
+	total: number;
+	pagado: number;
+	saldo: number;
+	cantidad: number;
+	fiados: FiadoConPagos[];
+}

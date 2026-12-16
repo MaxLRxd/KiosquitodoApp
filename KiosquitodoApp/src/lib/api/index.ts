@@ -7,11 +7,16 @@ import type {
 	DevolucionRegistrada,
 	Egreso,
 	EstadoActualizacion,
+	Fiado,
+	FiadoConPagos,
 	InfoActualizacion,
 	ItemVenta,
 	NuevoEgreso,
+	NuevoFiado,
+	NuevoPagoFiado,
 	NuevoProducto,
 	NuevaVenta,
+	PersonaFiados,
 	Producto,
 	Reposicion,
 	ReposicionStock,
@@ -305,4 +310,31 @@ export function revertirReposicion(movimientoStockId: number): Promise<Resultado
 	return ejecutar<ResultadoReversionReposicion>('revertir_reposicion', {
 		movimiento_stock_id: movimientoStockId
 	});
+}
+
+// ── Fiados ────────────────────────────────────────────────────────────────
+
+/** Listado agrupado por persona: total adeudado y detalle de cada fiado. */
+export function listarFiados(): Promise<PersonaFiados[]> {
+	return ejecutar<PersonaFiados[]>('listar_fiados', {});
+}
+
+/** Registra un fiado vinculado a un producto del inventario. */
+export function crearFiado(nuevo: NuevoFiado): Promise<Fiado> {
+	return ejecutar<Fiado>('crear_fiado', { nuevo });
+}
+
+/** Registra en bloque los fiados de un carrito (todo o nada). */
+export function crearFiados(nuevos: NuevoFiado[]): Promise<Fiado[]> {
+	return ejecutar<Fiado[]>('crear_fiados', { nuevos });
+}
+
+/** Registra un pago total o parcial sobre un fiado. */
+export function registrarPagoFiado(pago: NuevoPagoFiado): Promise<FiadoConPagos> {
+	return ejecutar<FiadoConPagos>('registrar_pago_fiado', { pago });
+}
+
+/** Elimina un fiado y sus pagos. */
+export function eliminarFiado(id: number): Promise<void> {
+	return ejecutar<void>('eliminar_fiado', { id });
 }

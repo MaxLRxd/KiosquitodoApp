@@ -6,13 +6,19 @@ import type {
 	DevolucionRegistrada,
 	Egreso,
 	EstadoActualizacion,
+	Fiado,
+	FiadoConPagos,
 	InfoActualizacion,
 	ItemVenta,
 	MedioPago,
 	MpPago,
 	NuevoEgreso,
+	NuevoFiado,
+	NuevoPagoFiado,
 	NuevoProducto,
 	NuevaVenta,
+	PagoFiado,
+	PersonaFiados,
 	Producto,
 	Reposicion,
 	ReposicionStock,
@@ -92,6 +98,8 @@ export interface TiendaMock {
 	egresos: Egreso[];
 	reposiciones: Reposicion[];
 	saldos: SaldoPeriodo[];
+	fiados: Fiado[];
+	pagosFiados: PagoFiado[];
 	proximoIdProducto: number;
 	proximoIdCategoria: number;
 	proximoIdVenta: number;
@@ -99,6 +107,8 @@ export interface TiendaMock {
 	proximoIdDevolucion: number;
 	proximoIdEgreso: number;
 	proximoIdMovimiento: number;
+	proximoIdFiado: number;
+	proximoIdPagoFiado: number;
 }
 
 export function crearTienda(): TiendaMock {
@@ -157,13 +167,17 @@ export function crearTienda(): TiendaMock {
 		egresos: [],
 		reposiciones: [],
 		saldos: [],
+		fiados: [],
+		pagosFiados: [],
 		proximoIdProducto: 5,
 		proximoIdCategoria: 4,
 		proximoIdVenta: 1,
 		proximoIdCierre: 1,
 		proximoIdDevolucion: 1,
 		proximoIdEgreso: 1,
-		proximoIdMovimiento: 1
+		proximoIdMovimiento: 1,
+		proximoIdFiado: 1,
+		proximoIdPagoFiado: 1
 	};
 }
 
@@ -318,6 +332,8 @@ export function reiniciarTiendaMock(): void {
 	tiendaMock.egresos = fresca.egresos;
 	tiendaMock.reposiciones = fresca.reposiciones;
 	tiendaMock.saldos = fresca.saldos;
+	tiendaMock.fiados = fresca.fiados;
+	tiendaMock.pagosFiados = fresca.pagosFiados;
 	tiendaMock.proximoIdProducto = fresca.proximoIdProducto;
 	tiendaMock.proximoIdCategoria = fresca.proximoIdCategoria;
 	tiendaMock.proximoIdVenta = fresca.proximoIdVenta;
@@ -325,6 +341,8 @@ export function reiniciarTiendaMock(): void {
 	tiendaMock.proximoIdDevolucion = fresca.proximoIdDevolucion;
 	tiendaMock.proximoIdEgreso = fresca.proximoIdEgreso;
 	tiendaMock.proximoIdMovimiento = fresca.proximoIdMovimiento;
+	tiendaMock.proximoIdFiado = fresca.proximoIdFiado;
+	tiendaMock.proximoIdPagoFiado = fresca.proximoIdPagoFiado;
 	configuracionMock = configuracionPorDefecto();
 	pinMock = null;
 	tokenMpMock = null;
@@ -1227,6 +1245,192 @@ export function mockRevertirReposicion(
 	};
 }
 
+// ── Fiados (espejo de application/fiados_service.rs) ─────────────────────
+
+function pagosDeFiado(fiadoId: number): PagoFiado[] {
+	return tiendaMock.pagosFiados
+		.filter((p) => p.fiado_id === fiadoId)
+		.sort((a, b) => a.fecha.localeCompare(b.fecha) || a.id - b.id);
+}
+
+/** Recalcula pagado y saldo desde los pagos (fuente de verdad). */
+function fiadoConPagos(fiado: Fiado): FiadoConPagos {
+	const pagos = pagosDeFiado(fiado.id);
+	const pagado = pagos.reduce((acc, p) => acc + p.monto, 0);
+	return {
+		fiado: { ...fiado, pagado, saldo: fiado.importe - pagado },
+		pagos
+	};
+}
+
+/**
+ * `listar_fiados()`: agrupa por persona sin distinguir mayúsculas. El nombre
+ * del grupo sale del fiado más antiguo (menor id) y cada detalle se ordena por
+ * fecha descendente, igual que `agrupar_por_persona` en Rust.
+ */
+export function mockListarFiados(): PersonaFiados[] {
+	const ordenados = [...tiendaMock.fiados].sort((a, b) => {
+		const porPersona = a.persona
+			.toLocaleLowerCase()
+			.localeCompare(b.persona.toLocaleLowerCase(), 'es');
+		return porPersona || a.id - b.id;
+	});
+
+	const grupos: PersonaFiados[] = [];
+	for (const fiado of ordenados) {
+		const item = fiadoConPagos(fiado);
+		let grupo = grupos[grupos.length - 1];
+		if (
+			!grupo ||
+			grupo.persona.toLocaleLowerCase() !== fiado.persona.toLocaleLowerCase()
+		) {
+			grupo = {
+				persona: fiado.persona,
+				total: 0,
+				pagado: 0,
+				saldo: 0,
+				cantidad: 0,
+				fiados: []
+			};
+			grupos.push(grupo);
+		}
+		grupo.total += item.fiado.importe;
+		grupo.pagado += item.fiado.pagado;
+		grupo.saldo += item.fiado.saldo;
+		grupo.cantidad += 1;
+		grupo.fiados.push(item);
+	}
+
+	for (const grupo of grupos) {
+		grupo.fiados.sort(
+			(a, b) => b.fiado.fecha.localeCompare(a.fiado.fecha) || b.fiado.id - a.fiado.id
+		);
+	}
+	return grupos;
+}
+
+interface FiadoPreparado {
+	persona: string;
+	producto: Producto;
+	cantidad: number;
+	fecha: string;
+}
+
+/** Valida y resuelve el producto de un fiado nuevo (sin mutar la tienda). */
+function prepararFiado(nuevo: NuevoFiado): FiadoPreparado {
+	if (!nuevo.persona.trim()) throw new Error('Indicá el nombre de la persona');
+	if (nuevo.producto_id <= 0) throw new Error('Elegí un producto del inventario');
+	if (nuevo.cantidad <= 0) throw new Error('La cantidad del fiado debe ser mayor a cero');
+	if (nuevo.importe <= 0) throw new Error('El importe del fiado debe ser mayor a cero');
+	const error = validarFecha(nuevo.fecha);
+	if (error) throw new Error(error);
+
+	const producto = tiendaMock.productos.find(
+		(p) => p.id === nuevo.producto_id && p.activo
+	);
+	if (!producto)
+		throw new Error(`Producto ${nuevo.producto_id} no existe o está inactivo`);
+	return {
+		persona: nuevo.persona.trim(),
+		producto,
+		cantidad: nuevo.cantidad,
+		fecha: nuevo.fecha.trim()
+	};
+}
+
+/** Verifica stock suficiente de todo el lote antes de mutar nada. */
+function validarStockFiados(items: FiadoPreparado[]): void {
+	const restante = new Map<number, number>();
+	for (const item of items) {
+		const disponible = restante.get(item.producto.id) ?? item.producto.stock;
+		if (item.cantidad > disponible) {
+			throw new Error(
+				`Stock insuficiente para ${item.producto.nombre} (disponible: ${disponible}, pedido: ${item.cantidad})`
+			);
+		}
+		restante.set(item.producto.id, disponible - item.cantidad);
+	}
+}
+
+function guardarFiado(nuevo: NuevoFiado, preparado: FiadoPreparado): Fiado {
+	preparado.producto.stock -= nuevo.cantidad;
+	const fiado: Fiado = {
+		id: tiendaMock.proximoIdFiado++,
+		persona: preparado.persona,
+		producto_id: preparado.producto.id,
+		producto_nombre: preparado.producto.nombre,
+		cantidad: nuevo.cantidad,
+		importe: nuevo.importe,
+		fecha: preparado.fecha,
+		pagado: 0,
+		saldo: nuevo.importe,
+		creado_en: horaLocalIso()
+	};
+	tiendaMock.fiados = [...tiendaMock.fiados, fiado];
+	return fiado;
+}
+
+/** `crear_fiado(nuevo)`: valida, descuenta stock y vincula el fiado a un producto activo. */
+export function mockCrearFiado(nuevo: NuevoFiado): Fiado {
+	const preparado = prepararFiado(nuevo);
+	validarStockFiados([preparado]);
+	return guardarFiado(nuevo, preparado);
+}
+
+/** `crear_fiados(nuevos)`: alta en bloque atómica de los fiados del carrito. */
+export function mockCrearFiados(nuevos: NuevoFiado[]): Fiado[] {
+	if (nuevos.length === 0) throw new Error('Agregá al menos un producto al carrito');
+	const preparados = nuevos.map((nuevo) => prepararFiado(nuevo));
+	validarStockFiados(preparados);
+	return preparados.map((preparado, indice) => guardarFiado(nuevos[indice], preparado));
+}
+
+/** `registrar_pago_fiado(pago)`: valida el saldo y guarda el pago parcial. */
+export function mockRegistrarPagoFiado(pago: NuevoPagoFiado): FiadoConPagos {
+	if (pago.fiado_id <= 0) throw new Error('El fiado indicado no es válido');
+	if (pago.monto <= 0) throw new Error('El monto del pago debe ser mayor a cero');
+	const error = validarFecha(pago.fecha);
+	if (error) throw new Error(error);
+
+	const fiado = tiendaMock.fiados.find((f) => f.id === pago.fiado_id);
+	if (!fiado) throw new Error('El fiado no existe');
+	const actual = fiadoConPagos(fiado).fiado;
+	if (actual.saldo <= 0) throw new Error('El fiado ya está pago');
+	if (pago.monto > actual.saldo) {
+		throw new Error(
+			`El pago (${formatearPesos(pago.monto)}) supera el saldo pendiente (${formatearPesos(
+				actual.saldo
+			)})`
+		);
+	}
+
+	const nuevoPago: PagoFiado = {
+		id: tiendaMock.proximoIdPagoFiado++,
+		fiado_id: pago.fiado_id,
+		monto: pago.monto,
+		fecha: pago.fecha.trim(),
+		creado_en: horaLocalIso()
+	};
+	tiendaMock.pagosFiados = [...tiendaMock.pagosFiados, nuevoPago];
+
+	const actualizado = fiadoConPagos(fiado);
+	fiado.pagado = actualizado.fiado.pagado;
+	fiado.saldo = actualizado.fiado.saldo;
+	return actualizado;
+}
+
+/** `eliminar_fiado(id)`: borra el fiado y sus pagos, y repone el stock descontado. */
+export function mockEliminarFiado(id: number): void {
+	const fiado = tiendaMock.fiados.find((f) => f.id === id);
+	if (!fiado) {
+		throw new Error('El fiado no existe');
+	}
+	const producto = tiendaMock.productos.find((p) => p.id === fiado.producto_id);
+	if (producto) producto.stock += fiado.cantidad;
+	tiendaMock.fiados = tiendaMock.fiados.filter((f) => f.id !== id);
+	tiendaMock.pagosFiados = tiendaMock.pagosFiados.filter((p) => p.fiado_id !== id);
+}
+
 /** `obtener_rutas()`: rutas de demostración cuando no hay runtime Tauri. */
 export function mockObtenerRutas(): RutasApp {
 	return {
@@ -1379,6 +1583,19 @@ export function ejecutarMock<T>(comando: string, args: Record<string, unknown> =
 			return Promise.resolve(
 				mockRevertirReposicion(args.movimiento_stock_id as number) as T
 			);
+		case 'listar_fiados':
+			return Promise.resolve(mockListarFiados() as T);
+		case 'crear_fiado':
+			return Promise.resolve(mockCrearFiado(args.nuevo as NuevoFiado) as T);
+		case 'crear_fiados':
+			return Promise.resolve(mockCrearFiados(args.nuevos as NuevoFiado[]) as T);
+		case 'registrar_pago_fiado':
+			return Promise.resolve(
+				mockRegistrarPagoFiado(args.pago as NuevoPagoFiado) as T
+			);
+		case 'eliminar_fiado':
+			mockEliminarFiado(args.id as number);
+			return Promise.resolve(undefined as T);
 		default:
 			return Promise.reject(new Error(`Comando sin implementación en el mock: ${comando}`));
 	}

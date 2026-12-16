@@ -7,7 +7,7 @@ pub mod ports;
 
 use application::config_service::ConfigService;
 use infrastructure::api::{
-    caja_cmd, config_cmd, finanzas_cmd, producto_cmd, updater_cmd, venta_cmd,
+    caja_cmd, config_cmd, fiados_cmd, finanzas_cmd, producto_cmd, updater_cmd, venta_cmd,
 };
 use infrastructure::db::repos::ConfigSqlite;
 use infrastructure::db::DbConn;
@@ -113,6 +113,11 @@ pub fn run() {
             finanzas_cmd::reponer_stock,
             finanzas_cmd::listar_reposiciones,
             finanzas_cmd::revertir_reposicion,
+            fiados_cmd::listar_fiados,
+            fiados_cmd::crear_fiado,
+            fiados_cmd::crear_fiados,
+            fiados_cmd::registrar_pago_fiado,
+            fiados_cmd::eliminar_fiado,
         ])
         .run(tauri::generate_context!())
         .expect("error al iniciar la aplicación Tauri");

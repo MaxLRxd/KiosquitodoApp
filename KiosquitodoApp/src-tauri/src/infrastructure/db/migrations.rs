@@ -35,6 +35,8 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (1, include_str!("migrations/001_schema.sql")),
     (2, include_str!("migrations/002_finanzas.sql")),
     (3, include_str!("migrations/003_reversiones_reposicion.sql")),
+    (4, include_str!("migrations/004_fiados.sql")),
+    (5, include_str!("migrations/005_fiado_movimientos.sql")),
 ];
 
 /// Aplica las migraciones pendientes. Idempotente.
@@ -150,6 +152,8 @@ mod tests {
             "movimientos_stock",
             "egresos",
             "saldos_periodo",
+            "fiados",
+            "fiado_pagos",
         ] {
             assert!(
                 tablas_totales.contains(&esperada.to_string()),
@@ -160,7 +164,7 @@ mod tests {
         let version: i32 = conn
             .query_row("SELECT MAX(version) FROM schema_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 3);
+        assert_eq!(version, 5);
     }
 
     #[test]
@@ -173,7 +177,7 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM schema_version", [], |r| r.get(0))
             .unwrap();
         assert_eq!(
-            filas, 3,
+            filas, 5,
             "no debe volver a registrar las migraciones aplicadas"
         );
     }

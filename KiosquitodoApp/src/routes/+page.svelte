@@ -1,15 +1,19 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { carrito } from '$lib/stores/carrito.svelte';
-	import { buscarProductoPorBarcode, listarProductos, registrarVenta } from '$lib/api';
+	import { buscarProductoPorBarcode, crearFiados, listarProductos, registrarVenta } from '$lib/api';
 	import { notificar } from '$lib/stores/app.svelte';
 	import { crearListenerEscaneo, esCodigoBarras } from '$lib/utils/scanner';
 	import { reproducirSonido } from '$lib/utils/sonido';
 	import { centavosDesdePesos, formatearPesos } from '$lib/utils/moneda';
 	import { coincideBusqueda } from '$lib/utils/busqueda';
-	import type { MedioPago, Producto } from '$lib/types';
+	import { fechaLocalIso } from '$lib/utils/periodos';
+	import type { MedioPago, NuevoFiado, Producto } from '$lib/types';
 
 	const CATALOGO_INICIAL = 24;
+
+	/** El POS admite los tres medios de venta más el registro de fiado. */
+	type OpcionPago = MedioPago | 'fiado';
 
 	let busqueda = $state('');
 	let resultados = $state<Producto[]>([]);
@@ -18,9 +22,10 @@
 	let catalogo = $state<Producto[]>([]);
 	let cargandoCatalogo = $state(false);
 	let mostrarTodo = $state(false);
-	let medioPago = $state<MedioPago>('efectivo');
+	let medioPago = $state<OpcionPago>('efectivo');
 	let efectivoIngresado = $state('');
 	let descripcionMp = $state('');
+	let personaFiado = $state('');
 	let cobrando = $state(false);
 	let inputBusqueda: HTMLInputElement;
 	let temporizadorBusqueda: ReturnType<typeof setTimeout> | null = null;
@@ -155,6 +160,7 @@
 		medioPago = 'efectivo';
 		efectivoIngresado = '';
 		descripcionMp = '';
+		personaFiado = '';
 		resultados = [];
 		sinResultados = false;
 		buscando = false;
@@ -180,6 +186,48 @@
 		if (carrito.cantidadItems === 0 || cobrando) return;
 
 		const total = carrito.total;
+
+		if (medioPago === 'fiado') {
+			const persona = personaFiado.trim();
+			if (!persona) {
+				notificar('Ingresá nombre y apellido de la persona', 'warn', true);
+				reproducirSonido('sistema_error');
+				return;
+			}
+
+			const fecha = fechaLocalIso(new Date());
+			const nuevos: NuevoFiado[] = carrito.items.map((item) => ({
+				persona,
+				producto_id: item.producto.id,
+				cantidad: item.cantidad,
+				importe: item.producto.precio_venta * item.cantidad,
+				fecha
+			}));
+
+			cobrando = true;
+			try {
+				const creados = await crearFiados(nuevos);
+				reproducirSonido('venta_ok');
+				const totalFiado = creados.reduce((acc, fiado) => acc + fiado.importe, 0);
+				notificar(
+					creados.length === 1
+						? `Fiado registrado para ${persona} — ${formatearPesos(totalFiado)}`
+						: `${creados.length} fiados registrados para ${persona} — ${formatearPesos(totalFiado)}`,
+					'success'
+				);
+				carrito.vaciar();
+				limpiarPago();
+				void cargarCatalogo();
+			} catch (e) {
+				notificar(e, 'error', true);
+				reproducirSonido('sistema_error');
+			} finally {
+				cobrando = false;
+				enfocarBusqueda();
+			}
+			return;
+		}
+
 		let montoEfectivo = 0;
 		let montoMp = 0;
 		let descripcion = null as string | null;
@@ -521,10 +569,10 @@
 				</p>
 			</div>
 
-			<div class="grid grid-cols-3 gap-2">
-				{#each ['efectivo', 'mercado_pago', 'mixto'] as medio (medio)}
+			<div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
+				{#each ['efectivo', 'mercado_pago', 'mixto', 'fiado'] as medio (medio)}
 					<button
-						onclick={() => (medioPago = medio as MedioPago)}
+						onclick={() => (medioPago = medio as OpcionPago)}
 						class="rounded-xl border px-2 py-2.5 text-xs font-bold transition sm:text-sm {medioPago ===
 						medio
 							? 'border-indigo-600 bg-indigo-600 text-white shadow-sm'
@@ -534,7 +582,9 @@
 							? 'Efectivo'
 							: medio === 'mercado_pago'
 								? 'Mercado Pago'
-								: 'Mixto'}
+								: medio === 'mixto'
+									? 'Mixto'
+									: 'Fiado'}
 					</button>
 				{/each}
 			</div>
@@ -546,6 +596,28 @@
 					placeholder="Descripción de la operación (opcional)"
 					class="input text-sm"
 				/>
+			{/if}
+
+			{#if medioPago === 'fiado'}
+				<label class="block">
+					<span class="text-xs font-semibold text-slate-600">Nombre y apellido</span>
+					<input
+						bind:value={personaFiado}
+						type="text"
+						placeholder="Ej.: Ana Pérez"
+						autocomplete="off"
+						class="input mt-1.5"
+					/>
+				</label>
+				<p class="text-[11px] leading-relaxed text-slate-500">
+					{#if carrito.items.length === 1}
+						Se registrará un fiado con el producto, la cantidad y el importe del carrito, con
+						fecha {fechaLocalIso(new Date())}.
+					{:else}
+						Se registrarán {carrito.items.length} fiados (uno por producto del carrito) con fecha
+						{fechaLocalIso(new Date())}, por un total de {formatearPesos(carrito.total)}.
+					{/if}
+				</p>
 			{/if}
 
 			{#if medioPago === 'mixto'}
@@ -574,6 +646,9 @@
 			>
 				{#if cobrando}
 					Registrando…
+				{:else if medioPago === 'fiado'}
+					Registrar fiado
+					<span class="rounded-md bg-white/15 px-1.5 py-0.5 text-[10px] font-bold">Enter</span>
 				{:else}
 					Cobrar
 					<span class="rounded-md bg-white/15 px-1.5 py-0.5 text-[10px] font-bold">Enter</span>

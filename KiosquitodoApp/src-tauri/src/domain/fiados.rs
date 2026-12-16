@@ -12,10 +12,55 @@ pub fn parsear_fecha(fecha: &str) -> Result<NaiveDate, String> {
         .map_err(|_| "La fecha debe tener formato YYYY-MM-DD".to_string())
 }
 
+/// Convierte una letra acentuada en su equivalente sin acento.
+fn sin_acento(c: char) -> char {
+    match c {
+        'á' | 'à' | 'ä' | 'â' | 'ã' => 'a',
+        'é' | 'è' | 'ë' | 'ê' => 'e',
+        'í' | 'ì' | 'ï' | 'î' => 'i',
+        'ó' | 'ò' | 'ö' | 'ô' | 'õ' => 'o',
+        'ú' | 'ù' | 'ü' | 'û' => 'u',
+        'ñ' => 'n',
+        'ç' => 'c',
+        'ý' | 'ÿ' => 'y',
+        _ => c,
+    }
+}
+
+/// Devuelve el nombre visible de una persona con espacios colapsados.
+pub fn limpiar_nombre_persona(nombre: &str) -> Result<String, String> {
+    let limpio = nombre.split_whitespace().collect::<Vec<_>>().join(" ");
+    if limpio.is_empty() {
+        return Err("Indicá el nombre de la persona".to_string());
+    }
+    Ok(limpio)
+}
+
+/// Clave única para detectar personas equivalentes: sin mayúsculas, acentos
+/// ni diferencias de espacios. «Pepito» sigue siendo distinto de «Pepe».
+pub fn normalizar_nombre_persona(nombre: &str) -> String {
+    nombre
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .flat_map(char::to_lowercase)
+        .map(sin_acento)
+        .collect()
+}
+
+/// Persona del catálogo de fiados.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Persona {
+    pub id: i64,
+    pub nombre: String,
+}
+
 /// Fiado persistido con la suma de sus pagos y el saldo pendiente.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Fiado {
     pub id: i64,
+    pub persona_id: i64,
     pub persona: String,
     pub producto_id: i64,
     pub producto_nombre: String,
@@ -33,7 +78,7 @@ pub struct Fiado {
 /// Datos para registrar un fiado nuevo.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NuevoFiado {
-    pub persona: String,
+    pub persona_id: i64,
     pub producto_id: i64,
     pub cantidad: i64,
     pub importe: i64,
@@ -68,6 +113,7 @@ pub struct FiadoConPagos {
 /// Grupo de fiados de una misma persona (vista previa del listado).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PersonaFiados {
+    pub persona_id: i64,
     pub persona: String,
     /// Suma de los importes de todos sus fiados.
     pub total: i64,
@@ -82,8 +128,8 @@ pub struct PersonaFiados {
 
 /// Valida un fiado nuevo antes de persistirlo.
 pub fn validar_fiado(nuevo: &NuevoFiado) -> Result<(), String> {
-    if nuevo.persona.trim().is_empty() {
-        return Err("Indicá el nombre de la persona".to_string());
+    if nuevo.persona_id <= 0 {
+        return Err("Elegí una persona".to_string());
     }
     if nuevo.producto_id <= 0 {
         return Err("Elegí un producto del inventario".to_string());
@@ -119,13 +165,13 @@ pub fn agrupar_por_persona(mut fiados: Vec<FiadoConPagos>) -> Vec<PersonaFiados>
         item.fiado.pagado = item.pagos.iter().map(|p| p.monto).sum();
         item.fiado.saldo = item.fiado.importe - item.fiado.pagado;
     }
-    // Agrupa por persona sin distinguir mayúsculas; el fiado más antiguo
-    // (menor id) define cómo se muestra el nombre del grupo.
+    // Agrupa por identidad de persona (no por texto libre).
     fiados.sort_by(|a, b| {
         a.fiado
             .persona
             .to_lowercase()
             .cmp(&b.fiado.persona.to_lowercase())
+            .then_with(|| a.fiado.persona_id.cmp(&b.fiado.persona_id))
             .then_with(|| a.fiado.id.cmp(&b.fiado.id))
     });
 
@@ -133,9 +179,10 @@ pub fn agrupar_por_persona(mut fiados: Vec<FiadoConPagos>) -> Vec<PersonaFiados>
     for item in fiados {
         let misma_persona = grupos
             .last()
-            .is_some_and(|grupo| grupo.persona.to_lowercase() == item.fiado.persona.to_lowercase());
+            .is_some_and(|grupo| grupo.persona_id == item.fiado.persona_id);
         if !misma_persona {
             grupos.push(PersonaFiados {
+                persona_id: item.fiado.persona_id,
                 persona: item.fiado.persona.clone(),
                 total: 0,
                 pagado: 0,
@@ -169,7 +216,14 @@ pub fn agrupar_por_persona(mut fiados: Vec<FiadoConPagos>) -> Vec<PersonaFiados>
 mod tests {
     use super::*;
 
-    fn fixture(id: i64, persona: &str, fecha: &str, importe: i64, pagos: &[i64]) -> FiadoConPagos {
+    fn fixture(
+        id: i64,
+        persona_id: i64,
+        persona: &str,
+        fecha: &str,
+        importe: i64,
+        pagos: &[i64],
+    ) -> FiadoConPagos {
         let pagos: Vec<PagoFiado> = pagos
             .iter()
             .enumerate()
@@ -185,6 +239,7 @@ mod tests {
         FiadoConPagos {
             fiado: Fiado {
                 id,
+                persona_id,
                 persona: persona.into(),
                 producto_id: 1,
                 producto_nombre: "Producto".into(),
@@ -202,13 +257,14 @@ mod tests {
     #[test]
     fn agrupa_varios_fiados_de_la_misma_persona() {
         let grupos = agrupar_por_persona(vec![
-            fixture(1, "Ana", "2026-11-20", 10_000, &[]),
-            fixture(2, "Beto", "2026-11-21", 5_000, &[2_000]),
-            fixture(3, "ana", "2026-11-22", 4_000, &[1_000]),
+            fixture(1, 1, "Ana", "2026-11-20", 10_000, &[]),
+            fixture(2, 2, "Beto", "2026-11-21", 5_000, &[2_000]),
+            fixture(3, 1, "Ana", "2026-11-22", 4_000, &[1_000]),
         ]);
 
         assert_eq!(grupos.len(), 2);
         // Ordenados por persona sin distinguir mayúsculas.
+        assert_eq!(grupos[0].persona_id, 1);
         assert_eq!(grupos[0].persona, "Ana");
         assert_eq!(grupos[0].cantidad, 2);
         assert_eq!(grupos[0].total, 14_000);
@@ -223,6 +279,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![3, 1]
         );
+        assert_eq!(grupos[1].persona_id, 2);
         assert_eq!(grupos[1].persona, "Beto");
         assert_eq!(grupos[1].saldo, 3_000);
     }
@@ -230,6 +287,7 @@ mod tests {
     #[test]
     fn calcula_pagado_y_saldo_de_cada_fiado() {
         let grupos = agrupar_por_persona(vec![fixture(
+            1,
             1,
             "Ana",
             "2026-11-20",
@@ -242,9 +300,26 @@ mod tests {
     }
 
     #[test]
+    fn normaliza_nombres_de_persona_para_evitar_duplicados() {
+        assert_eq!(
+            limpiar_nombre_persona("  Ana   María  ").unwrap(),
+            "Ana María"
+        );
+        assert_eq!(normalizar_nombre_persona("  Ana   María  "), "ana maria");
+        assert_eq!(normalizar_nombre_persona("JOSÉ Pérez"), "jose perez");
+        assert_eq!(normalizar_nombre_persona("Jose Perez"), "jose perez");
+        assert_eq!(normalizar_nombre_persona("Pepe"), "pepe");
+        assert_ne!(
+            normalizar_nombre_persona("Pepe"),
+            normalizar_nombre_persona("Pepito")
+        );
+        assert!(limpiar_nombre_persona("   ").is_err());
+    }
+
+    #[test]
     fn valida_fiado_completo() {
         let valido = NuevoFiado {
-            persona: "Ana".into(),
+            persona_id: 1,
             producto_id: 1,
             cantidad: 2,
             importe: 3_600,
@@ -253,7 +328,7 @@ mod tests {
         assert!(validar_fiado(&valido).is_ok());
 
         assert!(validar_fiado(&NuevoFiado {
-            persona: "  ".into(),
+            persona_id: 0,
             ..valido.clone()
         })
         .is_err());

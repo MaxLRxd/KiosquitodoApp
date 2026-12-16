@@ -263,9 +263,16 @@ export interface ResultadoReversionReposicion {
 
 // ── Fiados ────────────────────────────────────────────────────────────────
 
+/** Persona del catálogo de fiados (espejo de `Persona` en Rust). */
+export interface Persona {
+	id: number;
+	nombre: string;
+}
+
 /** Fiado persistido con sus totales (espejo de `Fiado` en Rust). */
 export interface Fiado {
 	id: number;
+	persona_id: number;
 	persona: string;
 	producto_id: number;
 	producto_nombre: string;
@@ -278,7 +285,7 @@ export interface Fiado {
 }
 
 export interface NuevoFiado {
-	persona: string;
+	persona_id: number;
 	producto_id: number;
 	cantidad: number;
 	importe: number; // centavos
@@ -307,6 +314,7 @@ export interface FiadoConPagos {
 
 /** Grupo de fiados de una misma persona (vista previa del listado). */
 export interface PersonaFiados {
+	persona_id: number;
 	persona: string;
 	total: number;
 	pagado: number;

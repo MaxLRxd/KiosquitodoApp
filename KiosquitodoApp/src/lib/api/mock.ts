@@ -18,6 +18,7 @@ import type {
 	NuevoProducto,
 	NuevaVenta,
 	PagoFiado,
+	Persona,
 	PersonaFiados,
 	Producto,
 	Reposicion,
@@ -38,6 +39,11 @@ import {
 	sumarPeriodo,
 	validarFechaIso
 } from '$lib/utils/periodos';
+import {
+	limpiarNombrePersona,
+	normalizarNombrePersona,
+	ordenarPersonas
+} from '$lib/utils/personas';
 
 /** Mismo mensaje que `CierreService::MENSAJE_CAJA_CERRADA` en Rust. */
 export const MENSAJE_CAJA_CERRADA =
@@ -98,6 +104,7 @@ export interface TiendaMock {
 	egresos: Egreso[];
 	reposiciones: Reposicion[];
 	saldos: SaldoPeriodo[];
+	personas: Persona[];
 	fiados: Fiado[];
 	pagosFiados: PagoFiado[];
 	proximoIdProducto: number;
@@ -107,6 +114,7 @@ export interface TiendaMock {
 	proximoIdDevolucion: number;
 	proximoIdEgreso: number;
 	proximoIdMovimiento: number;
+	proximoIdPersona: number;
 	proximoIdFiado: number;
 	proximoIdPagoFiado: number;
 }
@@ -167,6 +175,7 @@ export function crearTienda(): TiendaMock {
 		egresos: [],
 		reposiciones: [],
 		saldos: [],
+		personas: [],
 		fiados: [],
 		pagosFiados: [],
 		proximoIdProducto: 5,
@@ -176,6 +185,7 @@ export function crearTienda(): TiendaMock {
 		proximoIdDevolucion: 1,
 		proximoIdEgreso: 1,
 		proximoIdMovimiento: 1,
+		proximoIdPersona: 1,
 		proximoIdFiado: 1,
 		proximoIdPagoFiado: 1
 	};
@@ -332,6 +342,7 @@ export function reiniciarTiendaMock(): void {
 	tiendaMock.egresos = fresca.egresos;
 	tiendaMock.reposiciones = fresca.reposiciones;
 	tiendaMock.saldos = fresca.saldos;
+	tiendaMock.personas = fresca.personas;
 	tiendaMock.fiados = fresca.fiados;
 	tiendaMock.pagosFiados = fresca.pagosFiados;
 	tiendaMock.proximoIdProducto = fresca.proximoIdProducto;
@@ -341,6 +352,7 @@ export function reiniciarTiendaMock(): void {
 	tiendaMock.proximoIdDevolucion = fresca.proximoIdDevolucion;
 	tiendaMock.proximoIdEgreso = fresca.proximoIdEgreso;
 	tiendaMock.proximoIdMovimiento = fresca.proximoIdMovimiento;
+	tiendaMock.proximoIdPersona = fresca.proximoIdPersona;
 	tiendaMock.proximoIdFiado = fresca.proximoIdFiado;
 	tiendaMock.proximoIdPagoFiado = fresca.proximoIdPagoFiado;
 	configuracionMock = configuracionPorDefecto();
@@ -1245,7 +1257,65 @@ export function mockRevertirReposicion(
 	};
 }
 
-// ── Fiados (espejo de application/fiados_service.rs) ─────────────────────
+// ── Personas y fiados (espejo de application/fiados_service.rs) ──────────
+
+/** `listar_personas()`: catálogo ordenado alfabéticamente. */
+export function mockListarPersonas(): Persona[] {
+	return ordenarPersonas(tiendaMock.personas);
+}
+
+/** `crear_persona(nombre)`: reutiliza la persona si el nombre normalizado coincide. */
+export function mockCrearPersona(nombre: string): Persona {
+	const limpio = limpiarNombrePersona(nombre);
+	if (!limpio) throw new Error('Indicá el nombre de la persona');
+	const normalizado = normalizarNombrePersona(limpio);
+	const existente = tiendaMock.personas.find(
+		(p) => normalizarNombrePersona(p.nombre) === normalizado
+	);
+	if (existente) return { ...existente };
+	const persona: Persona = { id: tiendaMock.proximoIdPersona++, nombre: limpio };
+	tiendaMock.personas = [...tiendaMock.personas, persona];
+	return { ...persona };
+}
+
+/** `renombrar_persona(id, nombre)`: rechaza nombres equivalentes a otra persona. */
+export function mockRenombrarPersona(id: number, nombre: string): Persona {
+	if (id <= 0) throw new Error('La persona no existe');
+	const limpio = limpiarNombrePersona(nombre);
+	if (!limpio) throw new Error('Indicá el nombre de la persona');
+	const actual = tiendaMock.personas.find((p) => p.id === id);
+	if (!actual) throw new Error('La persona no existe');
+	const normalizado = normalizarNombrePersona(limpio);
+	const otra = tiendaMock.personas.find(
+		(p) => p.id !== id && normalizarNombrePersona(p.nombre) === normalizado
+	);
+	if (otra) throw new Error('Ya existe una persona con ese nombre');
+	actual.nombre = limpio;
+	for (const fiado of tiendaMock.fiados) {
+		if (fiado.persona_id === id) fiado.persona = limpio;
+	}
+	return { ...actual };
+}
+
+/** `unificar_personas(principal_id, duplicada_id)`: mueve fiados y elimina la duplicada. */
+export function mockUnificarPersonas(principalId: number, duplicadaId: number): Persona {
+	if (principalId <= 0 || duplicadaId <= 0) throw new Error('Persona inválida');
+	if (principalId === duplicadaId) {
+		throw new Error('No se puede unificar una persona consigo misma');
+	}
+	const principal = tiendaMock.personas.find((p) => p.id === principalId);
+	if (!principal) throw new Error('La persona principal no existe');
+	const duplicada = tiendaMock.personas.find((p) => p.id === duplicadaId);
+	if (!duplicada) throw new Error('La persona a unificar no existe');
+	for (const fiado of tiendaMock.fiados) {
+		if (fiado.persona_id === duplicadaId) {
+			fiado.persona_id = principalId;
+			fiado.persona = principal.nombre;
+		}
+	}
+	tiendaMock.personas = tiendaMock.personas.filter((p) => p.id !== duplicadaId);
+	return { ...principal };
+}
 
 function pagosDeFiado(fiadoId: number): PagoFiado[] {
 	return tiendaMock.pagosFiados
@@ -1264,28 +1334,29 @@ function fiadoConPagos(fiado: Fiado): FiadoConPagos {
 }
 
 /**
- * `listar_fiados()`: agrupa por persona sin distinguir mayúsculas. El nombre
- * del grupo sale del fiado más antiguo (menor id) y cada detalle se ordena por
- * fecha descendente, igual que `agrupar_por_persona` en Rust.
+ * `listar_fiados()`: agrupa por identidad de persona (`persona_id`), ordena
+ * los grupos por nombre normalizado y cada detalle por fecha descendente.
  */
 export function mockListarFiados(): PersonaFiados[] {
+	const nombreDe = (fiado: Fiado): string =>
+		tiendaMock.personas.find((p) => p.id === fiado.persona_id)?.nombre ?? fiado.persona;
 	const ordenados = [...tiendaMock.fiados].sort((a, b) => {
-		const porPersona = a.persona
-			.toLocaleLowerCase()
-			.localeCompare(b.persona.toLocaleLowerCase(), 'es');
-		return porPersona || a.id - b.id;
+		const porPersona = normalizarNombrePersona(nombreDe(a)).localeCompare(
+			normalizarNombrePersona(nombreDe(b)),
+			'es'
+		);
+		return porPersona || a.persona_id - b.persona_id || a.id - b.id;
 	});
 
 	const grupos: PersonaFiados[] = [];
 	for (const fiado of ordenados) {
 		const item = fiadoConPagos(fiado);
+		const persona = nombreDe(fiado);
 		let grupo = grupos[grupos.length - 1];
-		if (
-			!grupo ||
-			grupo.persona.toLocaleLowerCase() !== fiado.persona.toLocaleLowerCase()
-		) {
+		if (!grupo || grupo.persona_id !== fiado.persona_id) {
 			grupo = {
-				persona: fiado.persona,
+				persona_id: fiado.persona_id,
+				persona,
 				total: 0,
 				pagado: 0,
 				saldo: 0,
@@ -1298,7 +1369,7 @@ export function mockListarFiados(): PersonaFiados[] {
 		grupo.pagado += item.fiado.pagado;
 		grupo.saldo += item.fiado.saldo;
 		grupo.cantidad += 1;
-		grupo.fiados.push(item);
+		grupo.fiados.push({ ...item, fiado: { ...item.fiado, persona } });
 	}
 
 	for (const grupo of grupos) {
@@ -1310,28 +1381,32 @@ export function mockListarFiados(): PersonaFiados[] {
 }
 
 interface FiadoPreparado {
+	persona_id: number;
 	persona: string;
 	producto: Producto;
 	cantidad: number;
 	fecha: string;
 }
 
-/** Valida y resuelve el producto de un fiado nuevo (sin mutar la tienda). */
+/** Valida y resuelve la persona y el producto de un fiado nuevo (sin mutar la tienda). */
 function prepararFiado(nuevo: NuevoFiado): FiadoPreparado {
-	if (!nuevo.persona.trim()) throw new Error('Indicá el nombre de la persona');
+	if (nuevo.persona_id <= 0) throw new Error('Elegí una persona');
 	if (nuevo.producto_id <= 0) throw new Error('Elegí un producto del inventario');
 	if (nuevo.cantidad <= 0) throw new Error('La cantidad del fiado debe ser mayor a cero');
 	if (nuevo.importe <= 0) throw new Error('El importe del fiado debe ser mayor a cero');
 	const error = validarFecha(nuevo.fecha);
 	if (error) throw new Error(error);
 
+	const persona = tiendaMock.personas.find((p) => p.id === nuevo.persona_id);
+	if (!persona) throw new Error('La persona no existe');
 	const producto = tiendaMock.productos.find(
 		(p) => p.id === nuevo.producto_id && p.activo
 	);
 	if (!producto)
 		throw new Error(`Producto ${nuevo.producto_id} no existe o está inactivo`);
 	return {
-		persona: nuevo.persona.trim(),
+		persona_id: persona.id,
+		persona: persona.nombre,
 		producto,
 		cantidad: nuevo.cantidad,
 		fecha: nuevo.fecha.trim()
@@ -1356,6 +1431,7 @@ function guardarFiado(nuevo: NuevoFiado, preparado: FiadoPreparado): Fiado {
 	preparado.producto.stock -= nuevo.cantidad;
 	const fiado: Fiado = {
 		id: tiendaMock.proximoIdFiado++,
+		persona_id: preparado.persona_id,
 		persona: preparado.persona,
 		producto_id: preparado.producto.id,
 		producto_nombre: preparado.producto.nombre,
@@ -1582,6 +1658,21 @@ export function ejecutarMock<T>(comando: string, args: Record<string, unknown> =
 		case 'revertir_reposicion':
 			return Promise.resolve(
 				mockRevertirReposicion(args.movimiento_stock_id as number) as T
+			);
+		case 'listar_personas':
+			return Promise.resolve(mockListarPersonas() as T);
+		case 'crear_persona':
+			return Promise.resolve(mockCrearPersona(args.nombre as string) as T);
+		case 'renombrar_persona':
+			return Promise.resolve(
+				mockRenombrarPersona(args.id as number, args.nombre as string) as T
+			);
+		case 'unificar_personas':
+			return Promise.resolve(
+				mockUnificarPersonas(
+					args.principal_id as number,
+					args.duplicada_id as number
+				) as T
 			);
 		case 'listar_fiados':
 			return Promise.resolve(mockListarFiados() as T);

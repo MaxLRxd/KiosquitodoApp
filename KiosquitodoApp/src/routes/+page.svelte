@@ -1,14 +1,23 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { carrito } from '$lib/stores/carrito.svelte';
-	import { buscarProductoPorBarcode, crearFiados, listarProductos, registrarVenta } from '$lib/api';
+	import {
+		buscarProductoPorBarcode,
+		crearFiados,
+		crearPersona,
+		listarPersonas,
+		listarProductos,
+		registrarVenta
+	} from '$lib/api';
 	import { notificar } from '$lib/stores/app.svelte';
 	import { crearListenerEscaneo, esCodigoBarras } from '$lib/utils/scanner';
 	import { reproducirSonido } from '$lib/utils/sonido';
 	import { centavosDesdePesos, formatearPesos } from '$lib/utils/moneda';
 	import { coincideBusqueda } from '$lib/utils/busqueda';
 	import { fechaLocalIso } from '$lib/utils/periodos';
-	import type { MedioPago, NuevoFiado, Producto } from '$lib/types';
+	import { normalizarNombrePersona, ordenarPersonas } from '$lib/utils/personas';
+	import SelectorPersona from '$lib/components/SelectorPersona.svelte';
+	import type { MedioPago, NuevoFiado, Persona, Producto } from '$lib/types';
 
 	const CATALOGO_INICIAL = 24;
 
@@ -25,7 +34,9 @@
 	let medioPago = $state<OpcionPago>('efectivo');
 	let efectivoIngresado = $state('');
 	let descripcionMp = $state('');
-	let personaFiado = $state('');
+	let personas = $state<Persona[]>([]);
+	let personaFiadoId = $state<number | null>(null);
+	let personaFiadoTexto = $state('');
 	let cobrando = $state(false);
 	let inputBusqueda: HTMLInputElement;
 	let temporizadorBusqueda: ReturnType<typeof setTimeout> | null = null;
@@ -94,6 +105,37 @@
 		}
 	}
 
+	async function cargarPersonas(): Promise<void> {
+		try {
+			personas = await listarPersonas();
+		} catch (e) {
+			notificar(e, 'error', true);
+		}
+	}
+
+	async function crearPersonaDesdePos(nombre: string): Promise<Persona | null> {
+		try {
+			const persona = await crearPersona(nombre);
+			personas = ordenarPersonas([
+				...personas.filter((p) => p.id !== persona.id),
+				persona
+			]);
+			return persona;
+		} catch (e) {
+			notificar(e, 'error', true);
+			return null;
+		}
+	}
+
+	function resolverPersonaFiado(): Persona | null {
+		if (personaFiadoId !== null) {
+			return personas.find((p) => p.id === personaFiadoId) ?? null;
+		}
+		const normalizado = normalizarNombrePersona(personaFiadoTexto);
+		if (!normalizado) return null;
+		return personas.find((p) => normalizarNombrePersona(p.nombre) === normalizado) ?? null;
+	}
+
 	async function ejecutarBusqueda(valor: string): Promise<void> {
 		const id = ++idBusqueda;
 		buscando = true;
@@ -160,7 +202,8 @@
 		medioPago = 'efectivo';
 		efectivoIngresado = '';
 		descripcionMp = '';
-		personaFiado = '';
+		personaFiadoId = null;
+		personaFiadoTexto = '';
 		resultados = [];
 		sinResultados = false;
 		buscando = false;
@@ -188,16 +231,16 @@
 		const total = carrito.total;
 
 		if (medioPago === 'fiado') {
-			const persona = personaFiado.trim();
+			const persona = resolverPersonaFiado();
 			if (!persona) {
-				notificar('Ingresá nombre y apellido de la persona', 'warn', true);
+				notificar('Elegí una persona de la lista o creá una nueva', 'warn', true);
 				reproducirSonido('sistema_error');
 				return;
 			}
 
 			const fecha = fechaLocalIso(new Date());
 			const nuevos: NuevoFiado[] = carrito.items.map((item) => ({
-				persona,
+				persona_id: persona.id,
 				producto_id: item.producto.id,
 				cantidad: item.cantidad,
 				importe: item.producto.precio_venta * item.cantidad,
@@ -211,13 +254,13 @@
 				const totalFiado = creados.reduce((acc, fiado) => acc + fiado.importe, 0);
 				notificar(
 					creados.length === 1
-						? `Fiado registrado para ${persona} — ${formatearPesos(totalFiado)}`
-						: `${creados.length} fiados registrados para ${persona} — ${formatearPesos(totalFiado)}`,
+						? `Fiado registrado para ${persona.nombre} — ${formatearPesos(totalFiado)}`
+						: `${creados.length} fiados registrados para ${persona.nombre} — ${formatearPesos(totalFiado)}`,
 					'success'
 				);
 				carrito.vaciar();
 				limpiarPago();
-				void cargarCatalogo();
+				void Promise.all([cargarCatalogo(), cargarPersonas()]);
 			} catch (e) {
 				notificar(e, 'error', true);
 				reproducirSonido('sistema_error');
@@ -288,6 +331,13 @@
 			return;
 		}
 		if (evento.key === 'Enter' && document.activeElement !== inputBusqueda) {
+			const objetivo = evento.target;
+			if (
+				objetivo instanceof HTMLElement &&
+				objetivo.closest('input, textarea, select, button, [contenteditable="true"]')
+			) {
+				return;
+			}
 			evento.preventDefault();
 			void cobrar();
 		}
@@ -295,6 +345,7 @@
 
 	onMount(() => {
 		void cargarCatalogo();
+		void cargarPersonas();
 		const off = crearListenerEscaneo((codigo) => {
 			void manejarEscaneo(codigo);
 		});
@@ -592,16 +643,16 @@
 			{/if}
 
 			{#if medioPago === 'fiado'}
-				<label class="block">
-					<span class="text-xs font-semibold text-slate-600">Nombre y apellido</span>
-					<input
-						bind:value={personaFiado}
-						type="text"
-						placeholder="Ej.: Ana Pérez"
-						autocomplete="off"
-						class="input mt-1.5"
+				<div class="text-xs font-semibold text-slate-600">
+					<SelectorPersona
+						{personas}
+						bind:value={personaFiadoId}
+						bind:texto={personaFiadoTexto}
+						oncrear={crearPersonaDesdePos}
+						label="Nombre y apellido"
+						placeholder="Buscar o crear una persona…"
 					/>
-				</label>
+				</div>
 				<p class="text-[11px] leading-relaxed text-slate-500">
 					{#if carrito.items.length === 1}
 						Se registrará un fiado con el producto, la cantidad y el importe del carrito, con

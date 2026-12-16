@@ -16,6 +16,7 @@ import type {
 	NuevoPagoFiado,
 	NuevoProducto,
 	NuevaVenta,
+	Persona,
 	PersonaFiados,
 	Producto,
 	Reposicion,
@@ -313,6 +314,29 @@ export function revertirReposicion(movimientoStockId: number): Promise<Resultado
 }
 
 // ── Fiados ────────────────────────────────────────────────────────────────
+
+/** Catálogo de personas disponibles para asignar fiados. */
+export function listarPersonas(): Promise<Persona[]> {
+	return ejecutar<Persona[]>('listar_personas', {});
+}
+
+/** Crea una persona o devuelve la existente si el nombre normalizado coincide. */
+export function crearPersona(nombre: string): Promise<Persona> {
+	return ejecutar<Persona>('crear_persona', { nombre });
+}
+
+/** Cambia el nombre visible de una persona existente. */
+export function renombrarPersona(id: number, nombre: string): Promise<Persona> {
+	return ejecutar<Persona>('renombrar_persona', { id, nombre });
+}
+
+/** Une dos personas: los fiados de la duplicada pasan a la principal. */
+export function unificarPersonas(principalId: number, duplicadaId: number): Promise<Persona> {
+	return ejecutar<Persona>('unificar_personas', {
+		principal_id: principalId,
+		duplicada_id: duplicadaId
+	});
+}
 
 /** Listado agrupado por persona: total adeudado y detalle de cada fiado. */
 export function listarFiados(): Promise<PersonaFiados[]> {

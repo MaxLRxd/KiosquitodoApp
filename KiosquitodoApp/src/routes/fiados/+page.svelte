@@ -2,35 +2,59 @@
 	import { onMount, tick } from 'svelte';
 	import {
 		crearFiado,
+		crearPersona,
 		eliminarFiado,
 		listarFiados,
+		listarPersonas,
 		listarProductos,
-		registrarPagoFiado
+		registrarPagoFiado,
+		renombrarPersona,
+		unificarPersonas
 	} from '$lib/api';
 	import { mensajeError, notificar } from '$lib/stores/app.svelte';
 	import { formatearPesos, parsearCentavos } from '$lib/utils/moneda';
 	import { fechaLocalIso, validarFechaIso } from '$lib/utils/periodos';
+	import {
+		limpiarNombrePersona,
+		normalizarNombrePersona,
+		ordenarPersonas,
+		personasSimilares
+	} from '$lib/utils/personas';
+	import SelectorPersona from '$lib/components/SelectorPersona.svelte';
 	import type {
 		FiadoConPagos,
 		NuevoFiado,
 		NuevoPagoFiado,
+		Persona,
 		PersonaFiados,
 		Producto
 	} from '$lib/types';
 
-	let personas = $state<PersonaFiados[]>([]);
+	let personasCatalogo = $state<Persona[]>([]);
+	let grupos = $state<PersonaFiados[]>([]);
 	let productos = $state<Producto[]>([]);
 	let cargando = $state(true);
-	let expandidas = $state<Record<string, boolean>>({});
+	let expandidas = $state<Record<number, boolean>>({});
 
 	// Alta de fiado.
-	let fPersona = $state('');
+	let fPersonaId = $state<number | null>(null);
+	let fPersonaTexto = $state('');
 	let fProductoId = $state('');
 	let fCantidad = $state('1');
 	let fImporte = $state('');
 	let fFecha = $state(fechaLocalIso(new Date()));
 	let guardando = $state(false);
-	let personaInput = $state<HTMLInputElement | null>(null);
+
+	// Renombrar persona.
+	let renombrandoId = $state<number | null>(null);
+	let renombreTexto = $state('');
+	let renombrando = $state(false);
+
+	// Unificar personas duplicadas o alias.
+	let unificarAbierto = $state(false);
+	let unificarPrincipalId = $state<number | null>(null);
+	let unificarDuplicadaId = $state<number | null>(null);
+	let unificando = $state(false);
 
 	// Pago total o parcial.
 	let pagoAbierto = $state(false);
@@ -40,9 +64,21 @@
 	let pagando = $state(false);
 	let montoPagoInput = $state<HTMLInputElement | null>(null);
 
-	const totalAdeudado = $derived(personas.reduce((acc, grupo) => acc + grupo.saldo, 0));
-	const personasConDeuda = $derived(personas.filter((grupo) => grupo.saldo > 0).length);
-	const totalFiados = $derived(personas.reduce((acc, grupo) => acc + grupo.cantidad, 0));
+	const totalAdeudado = $derived(grupos.reduce((acc, grupo) => acc + grupo.saldo, 0));
+	const personasConDeuda = $derived(grupos.filter((grupo) => grupo.saldo > 0).length);
+	const totalFiados = $derived(grupos.reduce((acc, grupo) => acc + grupo.cantidad, 0));
+	const personaPrincipal = $derived(
+		personasCatalogo.find((persona) => persona.id === unificarPrincipalId) ?? null
+	);
+	const personaDuplicada = $derived(
+		personasCatalogo.find((persona) => persona.id === unificarDuplicadaId) ?? null
+	);
+	const puedeUnificar = $derived(
+		!unificando &&
+			personaPrincipal !== null &&
+			personaDuplicada !== null &&
+			personaPrincipal.id !== personaDuplicada.id
+	);
 
 	function pesosParaInput(centavos: number): string {
 		return (centavos / 100).toFixed(2).replace('.', ',');
@@ -57,7 +93,9 @@
 	async function cargar(): Promise<void> {
 		cargando = true;
 		try {
-			personas = await listarFiados();
+			const [catalogo, listado] = await Promise.all([listarPersonas(), listarFiados()]);
+			personasCatalogo = catalogo;
+			grupos = listado;
 		} catch (err) {
 			notificar(mensajeError(err), 'error', true);
 		} finally {
@@ -85,19 +123,44 @@
 		fImporte = pesosParaInput(producto.precio_venta * cantidad);
 	}
 
-	function estaExpandida(persona: string): boolean {
-		return expandidas[persona] ?? false;
+	function estaExpandida(personaId: number): boolean {
+		return expandidas[personaId] ?? false;
 	}
 
-	function alternar(persona: string): void {
-		expandidas[persona] = !estaExpandida(persona);
+	function alternar(personaId: number): void {
+		expandidas[personaId] = !estaExpandida(personaId);
+	}
+
+	function resolverPersonaFiado(): Persona | null {
+		if (fPersonaId !== null) {
+			return personasCatalogo.find((p) => p.id === fPersonaId) ?? null;
+		}
+		const normalizado = normalizarNombrePersona(fPersonaTexto);
+		if (!normalizado) return null;
+		return (
+			personasCatalogo.find((p) => normalizarNombrePersona(p.nombre) === normalizado) ?? null
+		);
+	}
+
+	async function crearPersonaDesdeFiados(nombre: string): Promise<Persona | null> {
+		try {
+			const persona = await crearPersona(nombre);
+			personasCatalogo = ordenarPersonas([
+				...personasCatalogo.filter((p) => p.id !== persona.id),
+				persona
+			]);
+			return persona;
+		} catch (err) {
+			notificar(mensajeError(err), 'error', true);
+			return null;
+		}
 	}
 
 	async function guardarFiado(): Promise<void> {
 		if (guardando) return;
-		const persona = fPersona.trim();
+		const persona = resolverPersonaFiado();
 		if (!persona) {
-			notificar('Indicá el nombre de la persona', 'warn', true);
+			notificar('Elegí una persona de la lista o creá una nueva', 'warn', true);
 			return;
 		}
 		const productoId = Number(fProductoId);
@@ -118,7 +181,7 @@
 		if (!esFechaValida(fFecha, 'La fecha del fiado')) return;
 
 		const nuevo: NuevoFiado = {
-			persona,
+			persona_id: persona.id,
 			producto_id: productoId,
 			cantidad,
 			importe,
@@ -127,21 +190,96 @@
 		guardando = true;
 		try {
 			const creado = await crearFiado(nuevo);
-			notificar('Fiado registrado', 'success');
-			fPersona = '';
+			notificar(`Fiado registrado para ${persona.nombre}`, 'success');
+			fPersonaId = null;
+			fPersonaTexto = '';
 			fCantidad = '1';
 			fFecha = fechaLocalIso(new Date());
 			recalcularImporte();
 			await Promise.all([cargar(), cargarProductos()]);
-			const grupo = personas.find((g) =>
-				g.fiados.some((item) => item.fiado.id === creado.id)
-			);
-			if (grupo) expandidas[grupo.persona] = true;
-			personaInput?.focus();
+			const grupo = grupos.find((g) => g.fiados.some((item) => item.fiado.id === creado.id));
+			if (grupo) expandidas[grupo.persona_id] = true;
 		} catch (err) {
 			notificar(mensajeError(err), 'error', true);
 		} finally {
 			guardando = false;
+		}
+	}
+
+	function iniciarRenombre(grupo: PersonaFiados): void {
+		renombrandoId = grupo.persona_id;
+		renombreTexto = grupo.persona;
+	}
+
+	async function guardarRenombre(grupo: PersonaFiados): Promise<void> {
+		if (renombrando) return;
+		const nombre = limpiarNombrePersona(renombreTexto);
+		if (!nombre) {
+			notificar('Indicá el nombre de la persona', 'warn', true);
+			return;
+		}
+		if (nombre === grupo.persona) {
+			renombrandoId = null;
+			return;
+		}
+		const similares = personasSimilares(nombre, personasCatalogo).filter(
+			(p) => p.id !== grupo.persona_id
+		);
+		if (similares.length > 0) {
+			const confirmado = window.confirm(
+				`«${nombre}» se parece a ${similares.map((p) => `«${p.nombre}»`).join(', ')}. ¿Renombrar igual?`
+			);
+			if (!confirmado) return;
+		}
+		renombrando = true;
+		try {
+			await renombrarPersona(grupo.persona_id, nombre);
+			notificar('Persona renombrada', 'success');
+			renombrandoId = null;
+			await cargar();
+		} catch (err) {
+			notificar(mensajeError(err), 'error', true);
+		} finally {
+			renombrando = false;
+		}
+	}
+
+	function abrirUnificar(principalFijadoId?: number): void {
+		if (personasCatalogo.length < 2) {
+			notificar('Necesitás al menos dos personas para unificar', 'warn', true);
+			return;
+		}
+		const principal =
+			principalFijadoId === undefined
+				? personasCatalogo[0]
+				: (personasCatalogo.find((persona) => persona.id === principalFijadoId) ??
+					personasCatalogo[0]);
+		const similares = personasSimilares(principal.nombre, personasCatalogo).filter(
+			(persona) => persona.id !== principal.id
+		);
+		const duplicada =
+			similares[0] ?? personasCatalogo.find((persona) => persona.id !== principal.id)!;
+		unificarPrincipalId = principal.id;
+		unificarDuplicadaId = duplicada.id;
+		unificarAbierto = true;
+	}
+
+	async function confirmarUnificacion(): Promise<void> {
+		if (!puedeUnificar || !personaPrincipal || !personaDuplicada) return;
+		unificando = true;
+		try {
+			await unificarPersonas(personaPrincipal.id, personaDuplicada.id);
+			notificar(
+				`«${personaDuplicada.nombre}» se unificó con «${personaPrincipal.nombre}»`,
+				'success'
+			);
+			unificarAbierto = false;
+			renombrandoId = null;
+			await cargar();
+		} catch (err) {
+			notificar(mensajeError(err), 'error', true);
+		} finally {
+			unificando = false;
 		}
 	}
 
@@ -198,8 +336,12 @@
 	}
 
 	function manejarTeclas(event: KeyboardEvent): void {
-		if (event.key === 'Escape' && pagoAbierto && !pagando) {
+		if (event.key !== 'Escape') return;
+		if (pagoAbierto && !pagando) {
 			pagoAbierto = false;
+			event.preventDefault();
+		} else if (unificarAbierto && !unificando) {
+			unificarAbierto = false;
 			event.preventDefault();
 		}
 	}
@@ -218,6 +360,16 @@
 			<p class="eyebrow">Cuentas por cobrar</p>
 			<h1 class="page-title mt-1">Fiados</h1>
 			<p class="page-subtitle">Registrá lo que cada persona debe y seguí el saldo pendiente.</p>
+		</div>
+		<div class="flex flex-wrap items-center gap-2">
+			<button
+				type="button"
+				class="btn-ghost btn-sm"
+				disabled={personasCatalogo.length < 2}
+				onclick={() => abrirUnificar()}
+			>
+				Unificar persona
+			</button>
 		</div>
 	</div>
 
@@ -254,23 +406,14 @@
 				}}
 				class="mt-4 space-y-4"
 			>
-				<label class="label">
-					Persona *
-					<input
-						bind:value={fPersona}
-						bind:this={personaInput}
-						list="personas-fiados"
-						type="text"
-						placeholder="Ej.: Ana"
-						autocomplete="off"
-						class="input"
-					/>
-					<datalist id="personas-fiados">
-						{#each personas as grupo (grupo.persona)}
-							<option value={grupo.persona}></option>
-						{/each}
-					</datalist>
-				</label>
+				<SelectorPersona
+					personas={personasCatalogo}
+					bind:value={fPersonaId}
+					bind:texto={fPersonaTexto}
+					oncrear={crearPersonaDesdeFiados}
+					label="Persona *"
+					placeholder="Buscar o crear una persona…"
+				/>
 				<label class="label">
 					Producto *
 					<select bind:value={fProductoId} onchange={recalcularImporte} class="input">
@@ -339,7 +482,7 @@
 					<span class="h-2 w-2 animate-pulse-soft rounded-full bg-indigo-500"></span>
 					Cargando fiados…
 				</div>
-			{:else if personas.length === 0}
+			{:else if grupos.length === 0}
 				<div class="empty-state mt-5">
 					<p class="text-sm font-semibold text-slate-700">Todavía no hay fiados</p>
 					<p class="mt-1 max-w-sm text-xs text-slate-500">
@@ -349,14 +492,14 @@
 				</div>
 			{:else}
 				<div class="mt-4 space-y-3">
-					{#each personas as grupo (grupo.persona)}
-						{@const abierta = expandidas[grupo.persona] ?? false}
+					{#each grupos as grupo (grupo.persona_id)}
+						{@const abierta = estaExpandida(grupo.persona_id)}
 						<div class="overflow-hidden rounded-2xl border border-slate-200">
 							<button
 								type="button"
 								class="flex w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-slate-50"
 								aria-expanded={abierta}
-								onclick={() => alternar(grupo.persona)}
+								onclick={() => alternar(grupo.persona_id)}
 							>
 								<span
 									class="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-indigo-50 text-sm font-black text-indigo-700"
@@ -396,12 +539,61 @@
 
 							{#if abierta}
 								<div class="border-t border-slate-100 bg-slate-50/60 p-3">
-									{#if grupo.pagado > 0}
-										<p class="mb-2 px-1 text-[11px] text-slate-500">
-											Total fiado {formatearPesos(grupo.total)} · Total pagado {formatearPesos(
-												grupo.pagado
-											)}
-										</p>
+									{#if renombrandoId === grupo.persona_id}
+										<div class="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-indigo-100 bg-white p-2">
+											<input
+												bind:value={renombreTexto}
+												type="text"
+												class="input min-w-0 flex-1 !py-1.5 text-sm"
+												aria-label="Nuevo nombre"
+											/>
+											<button
+												type="button"
+												class="btn-primary btn-sm"
+												disabled={renombrando}
+												onclick={() => void guardarRenombre(grupo)}
+											>
+												{renombrando ? 'Guardando…' : 'Guardar nombre'}
+											</button>
+											<button
+												type="button"
+												class="btn-ghost btn-sm"
+												disabled={renombrando}
+												onclick={() => (renombrandoId = null)}
+											>
+												Cancelar
+											</button>
+										</div>
+									{:else}
+										<div class="mb-2 flex flex-wrap items-center justify-between gap-2 px-1">
+											{#if grupo.pagado > 0}
+												<p class="text-[11px] text-slate-500">
+													Total fiado {formatearPesos(grupo.total)} · Total pagado {formatearPesos(
+														grupo.pagado
+													)}
+												</p>
+											{:else}
+												<span></span>
+											{/if}
+											<div class="flex flex-wrap gap-1.5">
+												<button
+													type="button"
+													class="btn-ghost btn-sm"
+													onclick={() => iniciarRenombre(grupo)}
+												>
+													Renombrar
+												</button>
+												{#if personasCatalogo.length > 1}
+													<button
+														type="button"
+														class="btn-ghost btn-sm"
+														onclick={() => abrirUnificar(grupo.persona_id)}
+													>
+														Unir con otra…
+													</button>
+												{/if}
+											</div>
+										</div>
 									{/if}
 									<div class="space-y-2">
 										{#each grupo.fiados as item (item.fiado.id)}
@@ -545,6 +737,77 @@
 					</button>
 					<button type="submit" disabled={pagando} class="btn-primary">
 						{pagando ? 'Registrando…' : 'Registrar pago'}
+					</button>
+				</div>
+			</form>
+		</div>
+	</div>
+{/if}
+
+{#if unificarAbierto}
+	<div class="modal-overlay">
+		<button
+			type="button"
+			aria-label="Cerrar"
+			class="absolute inset-0"
+			onclick={() => (unificarAbierto = false)}
+		></button>
+		<div
+			class="modal-panel max-w-md"
+			role="dialog"
+			aria-modal="true"
+			aria-labelledby="titulo-unificar-persona"
+		>
+			<div class="mb-4">
+				<p class="eyebrow">Personas</p>
+				<h2 id="titulo-unificar-persona" class="modal-title mt-1">Unificar persona</h2>
+				<p class="mt-1 text-sm text-slate-500">
+					Uní alias o nombres duplicados para que todos los fiados queden en una sola cuenta.
+				</p>
+			</div>
+			<form
+				onsubmit={(e) => {
+					e.preventDefault();
+					void confirmarUnificacion();
+				}}
+				class="space-y-4"
+			>
+				<label class="label">
+					Persona principal (se conserva)
+					<select bind:value={unificarPrincipalId} class="input">
+						{#each personasCatalogo as persona (persona.id)}
+							<option value={persona.id} disabled={persona.id === unificarDuplicadaId}>
+								{persona.nombre}
+							</option>
+						{/each}
+					</select>
+				</label>
+				<label class="label">
+					Persona a unir (se elimina)
+					<select bind:value={unificarDuplicadaId} class="input">
+						{#each personasCatalogo as persona (persona.id)}
+							<option value={persona.id} disabled={persona.id === unificarPrincipalId}>
+								{persona.nombre}
+							</option>
+						{/each}
+					</select>
+				</label>
+				{#if personaPrincipal && personaDuplicada}
+					<p class="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-relaxed text-amber-900">
+						{`Los fiados y pagos de «${personaDuplicada.nombre}» pasarán a «${personaPrincipal.nombre}». «${personaDuplicada.nombre}» dejará de aparecer en el listado.`}
+					</p>
+				{/if}
+				<div class="flex justify-end gap-2 pt-2">
+					<button
+						type="button"
+						class="btn-ghost"
+						disabled={unificando}
+						onclick={() => (unificarAbierto = false)}
+					>
+						Cancelar
+					</button>
+					<button type="submit" class="btn-primary" disabled={!puedeUnificar}>
+						{unificando ? 'Unificando…' : 'Unificar'}
 					</button>
 				</div>
 			</form>

@@ -353,9 +353,7 @@
 		<div class="flex flex-wrap items-end justify-between gap-3">
 			<div>
 				<h2 class="section-title">Devoluciones registradas</h2>
-				<p class="section-subtitle">
-					Recientes primero. Nota: el listado es mock-only; el backend hoy solo expone el registro.
-				</p>
+				<p class="section-subtitle">Recientes primero.</p>
 			</div>
 			<span class="badge-neutral">{devoluciones.length} registro(s)</span>
 		</div>

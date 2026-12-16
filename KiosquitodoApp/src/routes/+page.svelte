@@ -339,10 +339,6 @@
 	<section class="card flex flex-col overflow-hidden xl:min-h-0 xl:flex-1">
 		<div class="border-b border-slate-100 p-5 sm:p-6">
 			<div class="flex items-center gap-2">
-				<span class="badge-success">
-					<span class="mr-1 inline-block h-1.5 w-1.5 rounded-full bg-emerald-500"></span>
-					Escáner listo
-				</span>
 				<span class="badge-neutral">F1</span>
 			</div>
 
@@ -373,9 +369,6 @@
 					class="input !pl-11 text-base"
 				/>
 			</div>
-			<p class="mt-2 text-xs text-slate-400">
-				El lector USB agrega el producto al ticket · Enter para buscar · Esc para limpiar.
-			</p>
 		</div>
 
 		<div class="min-h-0 flex-1 overflow-auto p-4 sm:p-5">

@@ -403,9 +403,7 @@
 		<div>
 			<p class="eyebrow">Catálogo</p>
 			<h1 class="page-title mt-1">Inventario</h1>
-			<p class="page-subtitle">
-				Productos, precios y stock. El stock se modifica únicamente con el ajuste auditado.
-			</p>
+			<p class="page-subtitle">Productos, precios y stock.</p>
 		</div>
 		<div class="flex items-center gap-2">
 			<span class="badge-neutral">{productos.length} producto(s)</span>
@@ -580,7 +578,15 @@
 				</label>
 				<label class="label">
 					Código de barras (8, 12 o 13 dígitos) *
-					<input bind:value={fBarcode} type="text" inputmode="numeric" class="input" />
+					<input
+						bind:value={fBarcode}
+						type="text"
+						inputmode="numeric"
+						class="input"
+						onkeydown={(e) => {
+							if (e.key === 'Enter') e.preventDefault();
+						}}
+					/>
 				</label>
 				<div class="grid grid-cols-2 gap-3">
 					<label class="label">
@@ -606,7 +612,7 @@
 				</div>
 				{#if editandoId !== null}
 					<p class="rounded-xl bg-slate-50 px-3.5 py-2.5 text-xs leading-relaxed text-slate-500">
-						El stock se modifica con la acción «Stock» (ajuste auditado con motivo).
+						El stock se modifica con la acción «Stock».
 					</p>
 				{/if}
 				<label class="label">
@@ -679,7 +685,7 @@
 			aria-labelledby="titulo-ajuste-stock"
 		>
 			<div class="mb-4">
-				<p class="eyebrow">Auditoría</p>
+				<p class="eyebrow">Stock</p>
 				<h2 id="titulo-ajuste-stock" class="modal-title mt-1">Ajustar stock</h2>
 				{#if stockProducto}
 					<p class="mt-1 text-sm text-slate-500">
@@ -702,7 +708,7 @@
 						bind:value={codigoEscaneo}
 						type="text"
 						inputmode="numeric"
-						placeholder="Lector USB o tipeado + Enter"
+						placeholder="Escaneá o escribí el código"
 						class="input"
 						onkeydown={(e) => {
 							if (e.key === 'Enter') {
@@ -713,7 +719,7 @@
 					/>
 				</label>
 				<p class="text-xs text-slate-500">
-					Escaneá para ajustar el stock de otro producto. El lector ya está enfocado.
+					Escaneá otro código para cambiar de producto.
 				</p>
 				<label class="label">
 					Stock nuevo *
@@ -791,7 +797,7 @@
 						bind:value={codigoEscaneo}
 						type="text"
 						inputmode="numeric"
-						placeholder="Lector USB o tipeado + Enter"
+						placeholder="Escaneá o escribí el código"
 						class="input"
 						onkeydown={(e) => {
 							if (e.key === 'Enter') {
@@ -802,7 +808,7 @@
 					/>
 				</label>
 				<p class="text-xs text-slate-500">
-					Escaneá para reponer otro producto. El lector ya está enfocado.
+					Escaneá otro código para cambiar de producto.
 				</p>
 				<div class="grid grid-cols-2 gap-3">
 					<label class="label">

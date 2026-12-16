@@ -138,7 +138,7 @@
 			<p class="eyebrow">Operación diaria</p>
 			<h1 class="page-title mt-1">Cierre de caja</h1>
 			<p class="page-subtitle">
-				Resumen diario con totales, margen bruto estimado y delta de conciliación MP. Las
+				Resumen diario con totales, margen bruto estimado y diferencia de Mercado Pago. Las
 				devoluciones descuentan el total según el medio de reintegro. Al cerrar, se impiden
 				nuevas ventas y devoluciones hasta que reabras la caja.
 			</p>
@@ -201,15 +201,11 @@
 				>
 					{resumen.delta_mp > 0 ? '+' : ''}{formatearPesos(resumen.delta_mp)}
 				</p>
-				<p class="stat-hint">API vs registrado</p>
+				<p class="stat-hint">Acreditado vs registrado</p>
 			</div>
 		</div>
 
 		<div class="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3">
-			<p class="max-w-3xl text-xs leading-relaxed text-slate-500">
-				Δ MP = pagos acreditados por la API − ventas MP registradas. Con la integración de Mercado
-				Pago diferida, todo lo cobrado por MP figura aún como no acreditado.
-			</p>
 			<div class="flex items-center gap-3">
 				{#if cerrada}
 					<span class="text-xs font-semibold text-rose-600">
@@ -261,7 +257,7 @@
 							<th class="text-right">Mercado Pago</th>
 							<th class="text-right">Total</th>
 							<th class="text-right">Margen</th>
-							<th class="text-right">Δ MP</th>
+							<th class="text-right">Dif. MP</th>
 						</tr>
 					</thead>
 					<tbody>
@@ -301,9 +297,7 @@
 
 	<section class="card card-pad mt-8">
 		<h2 class="section-title">Exportar histórico</h2>
-		<p class="section-subtitle">
-			Rango de fechas (vacío = sin límite). Montos en centavos, primera fila con encabezado.
-		</p>
+		<p class="section-subtitle">Rango de fechas (vacío = sin límite).</p>
 		<div class="mt-4 flex flex-wrap items-end gap-3">
 			<label class="label">
 				Desde

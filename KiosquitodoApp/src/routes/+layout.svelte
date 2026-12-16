@@ -212,32 +212,6 @@
 			</ul>
 		</nav>
 
-		<div class="border-t border-white/5 p-4">
-			<div class="rounded-xl border border-white/5 bg-white/[0.03] p-3">
-				<p class="text-[10px] font-bold uppercase tracking-[0.18em] text-slate-500">Estado</p>
-				<div
-					class="mt-2 flex items-center gap-2 text-xs font-semibold {appState.conectado
-						? 'text-emerald-300'
-						: 'text-rose-300'}"
-				>
-					<span
-						class="h-2 w-2 rounded-full bg-current {appState.conectado
-							? 'animate-pulse-soft'
-							: ''}"
-					></span>
-					{appState.sincronizando
-						? 'Sincronizando MP…'
-						: appState.conectado
-							? 'Operativo'
-							: 'Sin conexión'}
-				</div>
-				<p class="mt-1 text-[11px] text-slate-500">Datos guardados localmente</p>
-				<p class="mt-2 flex items-center gap-2 text-[11px] text-slate-500">
-					<span class="h-1.5 w-1.5 rounded-full bg-sky-400"></span>
-					Lector USB · HID
-				</p>
-			</div>
-		</div>
 	</aside>
 
 	<div class="flex min-w-0 flex-1 flex-col">
@@ -259,18 +233,6 @@
 					class="rounded-lg bg-slate-100 px-3 py-1.5 font-mono text-sm font-semibold tabular-nums text-slate-700"
 				>
 					{hora.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}
-				</span>
-				<span
-					class="hidden items-center gap-2 rounded-full px-3 py-1.5 text-xs font-semibold md:inline-flex {appState.conectado
-						? 'bg-emerald-50 text-emerald-700'
-						: 'bg-rose-50 text-rose-700'}"
-				>
-					<span class="h-1.5 w-1.5 rounded-full bg-current"></span>
-					{appState.sincronizando
-						? 'Sincronizando'
-						: appState.conectado
-							? 'Conectado'
-							: 'Sin conexión'}
 				</span>
 			</div>
 		</header>

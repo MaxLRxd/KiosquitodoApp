@@ -360,8 +360,7 @@
 			<p class="eyebrow">Caja y resultados</p>
 			<h1 class="page-title mt-1">Finanzas</h1>
 			<p class="page-subtitle">
-				Neto calculado del período: saldo inicial + ventas (neto de comisiones de MP) −
-				devoluciones − egresos. Vos podés ingresar el neto real para contrastar.
+				Ingresos, egresos y saldo del período. Podés ingresar el neto real para contrastar.
 			</p>
 		</div>
 		<button onclick={abrirReposicion} class="btn-secondary">Reponer stock</button>

@@ -217,10 +217,7 @@
 		<div>
 			<p class="eyebrow">Cuentas por cobrar</p>
 			<h1 class="page-title mt-1">Fiados</h1>
-			<p class="page-subtitle">
-				Registrá lo que cada persona debe. En la vista previa ves solo el total adeudado;
-				hacé clic en la persona para desplegar el detalle de sus fiados y pagos.
-			</p>
+			<p class="page-subtitle">Registrá lo que cada persona debe y seguí el saldo pendiente.</p>
 		</div>
 	</div>
 

@@ -1,6 +1,6 @@
 {
   "name": "kiosquitodo-app",
-  "version": "0.1.1",
+  "version": "1.0.0",
   "type": "module",
   "description": "Sistema de gestión de kiosco local: POS, inventario, conciliación Mercado Pago y cierre de caja.",
   "scripts": {

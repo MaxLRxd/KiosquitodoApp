@@ -2331,7 +2331,7 @@ dependencies = [
 
 [[package]]
 name = "kiosco-app"
-version = "0.1.1"
+version = "1.0.0"
 dependencies = [
  "chrono",
  "flexi_logger",

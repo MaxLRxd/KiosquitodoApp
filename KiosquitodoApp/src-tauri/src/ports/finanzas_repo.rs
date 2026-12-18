@@ -13,6 +13,8 @@ pub trait FinanzasRepo: Send + Sync {
     fn ventas_periodo(&self, desde: &str, hasta: &str) -> AppResult<TotalesMedio>;
     fn devoluciones_periodo(&self, desde: &str, hasta: &str) -> AppResult<TotalesMedio>;
     fn egresos_periodo(&self, desde: &str, hasta: &str) -> AppResult<TotalesMedio>;
+    /// Pagos de fiados del rango, agrupados por medio (efectivo / MP).
+    fn pagos_fiados_periodo(&self, desde: &str, hasta: &str) -> AppResult<TotalesMedio>;
     /// Devuelve `(monto acreditado MP, comisiones MP)` del rango.
     fn mp_periodo(&self, desde: &str, hasta: &str) -> AppResult<(i64, i64)>;
 

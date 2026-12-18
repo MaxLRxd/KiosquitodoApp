@@ -655,6 +655,25 @@
 							</td>
 						</tr>
 						<tr>
+							<td>
+								Pagos de fiados
+								<span class="ml-1 text-[11px] font-normal text-slate-400">
+									(cobros del período)
+								</span>
+							</td>
+							<td class="text-right text-emerald-700">
+								+{formatearPesos(resumen.pagos_fiados_efectivo)}
+							</td>
+							<td class="text-right text-emerald-700">
+								+{formatearPesos(resumen.pagos_fiados_mp)}
+							</td>
+							<td class="text-right font-semibold text-emerald-700">
+								+{formatearPesos(
+									resumen.pagos_fiados_efectivo + resumen.pagos_fiados_mp
+								)}
+							</td>
+						</tr>
+						<tr>
 							<td>Devoluciones</td>
 							<td class="text-right text-rose-600">
 								−{formatearPesos(resumen.devoluciones_efectivo)}

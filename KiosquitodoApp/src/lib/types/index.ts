@@ -63,12 +63,16 @@ export interface Venta {
 
 /** Resumen diario del cierre de caja (espejo de `ResumenCierre` en Rust). */
 export interface ResumenCierre {
+	/** Efectivo de ventas menos devoluciones (sin fiados). */
 	total_efectivo: number; // centavos
+	/** MP de ventas menos devoluciones (sin fiados). */
 	total_mp: number; // centavos
+	/** Efectivo + MP + fiados dados de alta en el día. */
 	total_ventas: number; // centavos
+	/** Ventas + fiados dados de alta en el día. */
 	cantidad_ventas: number;
 	margen_bruto: number; // centavos
-	/** Σ pagos MP acreditados − Σ ventas MP registradas. >0 = la API muestra más. */
+	/** Σ pagos MP acreditados − ventas MP + reintegros MP − pagos de fiados MP. */
 	delta_mp: number;
 }
 
@@ -204,6 +208,10 @@ export interface ResumenFinanzas {
 	devoluciones_mp: number;
 	egresos_efectivo: number;
 	egresos_mp: number;
+	/** Pagos de fiados cobrados en efectivo dentro del período. */
+	pagos_fiados_efectivo: number;
+	/** Pagos de fiados cobrados por Mercado Pago dentro del período. */
+	pagos_fiados_mp: number;
 	mp_acreditado: number;
 	comisiones_mp: number;
 	efectivo_calculado: number;
@@ -292,12 +300,15 @@ export interface NuevoFiado {
 	fecha: string;
 }
 
+export type MedioPagoFiado = 'efectivo' | 'mercado_pago';
+
 /** Pago total o parcial aplicado a un fiado. */
 export interface PagoFiado {
 	id: number;
 	fiado_id: number;
 	monto: number; // centavos
 	fecha: string;
+	medio: MedioPagoFiado;
 	creado_en: string;
 }
 
@@ -305,6 +316,7 @@ export interface NuevoPagoFiado {
 	fiado_id: number;
 	monto: number;
 	fecha: string;
+	medio: MedioPagoFiado;
 }
 
 export interface FiadoConPagos {

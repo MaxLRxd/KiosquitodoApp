@@ -68,6 +68,13 @@ const SQL_EGRESOS_PERIODO: &str = "SELECT \
      FROM egresos \
      WHERE fecha BETWEEN ?1 AND ?2";
 
+const SQL_PAGOS_FIADOS_PERIODO: &str = "SELECT \
+       COALESCE(SUM(CASE WHEN medio = 'efectivo' THEN monto ELSE 0 END), 0), \
+       COALESCE(SUM(CASE WHEN medio = 'mercado_pago' THEN monto ELSE 0 END), 0), \
+       COUNT(*) \
+     FROM fiado_pagos \
+     WHERE fecha BETWEEN ?1 AND ?2";
+
 const SQL_MP_PERIODO: &str = "SELECT \
         COALESCE(SUM(CASE WHEN v.medio_pago IN ('mercado_pago', 'mixto') \
           THEN COALESCE((SELECT mp.monto_neto FROM mp_pagos mp \
@@ -165,6 +172,10 @@ impl FinanzasRepo for FinanzasSqlite {
         self.totales_por_medio(desde, hasta, SQL_EGRESOS_PERIODO)
     }
 
+    fn pagos_fiados_periodo(&self, desde: &str, hasta: &str) -> AppResult<TotalesMedio> {
+        self.totales_por_medio(desde, hasta, SQL_PAGOS_FIADOS_PERIODO)
+    }
+
     fn mp_periodo(&self, desde: &str, hasta: &str) -> AppResult<(i64, i64)> {
         let conn = self.db.conn.lock().expect("mutex de BD envenenado");
         mp_conn(&conn, desde, hasta)
@@ -187,6 +198,7 @@ impl FinanzasRepo for FinanzasSqlite {
             ventas: totales_conn(&conn, inicio, fin, SQL_VENTAS_PERIODO)?,
             devoluciones: totales_conn(&conn, inicio, fin, SQL_DEVOLUCIONES_PERIODO)?,
             egresos: totales_conn(&conn, inicio, fin, SQL_EGRESOS_PERIODO)?,
+            pagos_fiados: totales_conn(&conn, inicio, fin, SQL_PAGOS_FIADOS_PERIODO)?,
             mp_acreditado,
             comisiones_mp,
         })

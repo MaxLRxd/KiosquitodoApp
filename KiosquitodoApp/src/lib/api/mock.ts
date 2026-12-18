@@ -53,6 +53,10 @@ export const MENSAJE_CAJA_CERRADA =
 export const MENSAJE_CAJA_CERRADA_DEVOLUCION =
 	'La caja de hoy ya está cerrada. Reabrí la caja desde Cierre de caja para poder hacer devoluciones.';
 
+/** Mismo mensaje que `CierreService::MENSAJE_CAJA_CERRADA_FIADO` en Rust. */
+export const MENSAJE_CAJA_CERRADA_FIADO =
+	'La caja de hoy ya está cerrada. Reabrí la caja desde Cierre de caja para poder registrar fiados, pagos o eliminaciones.';
+
 /**
  * Backend simulado en memoria para desarrollo del frontend sin el runtime Tauri.
  * Espeja el contrato de los commands Rust (`buscar_producto_por_barcode`,
@@ -605,8 +609,9 @@ export function validarFecha(fecha: string): string | null {
 /**
  * `resumen_diario(fecha)`: totales del día idénticos a la query de
  * `CierreSqlite::resumen_dia` (Σ ventas menos devoluciones por medio de
- * reintegro, margen por ítem con costo ACTUAL del producto, delta MP =
- * Σ pagos API − Σ ventas MP + Σ reintegros MP).
+ * reintegro, margen por ítem con costo ACTUAL del producto, fiados del día
+ * sumados solo al total/cantidad sin medio, delta MP =
+ * Σ pagos API − (Σ ventas MP − Σ reintegros MP + pagos de fiados MP)).
  */
 export function mockResumenDiario(fecha: string): ResumenCierre {
 	const error = validarFecha(fecha);
@@ -625,8 +630,12 @@ export function mockResumenDiario(fecha: string): ResumenCierre {
 	const total_efectivo =
 		ventasDelDia.reduce((acc, v) => acc + v.monto_efectivo, 0) - sumaDevuelto('efectivo');
 	const total_mp = ventasDelDia.reduce((acc, v) => acc + v.monto_mp, 0) - sumaDevuelto('mercado_pago');
-	const total_ventas = total_efectivo + total_mp;
-	const cantidad_ventas = ventasDelDia.length;
+	// Los fiados dados de alta en el día suman al Total y a la cantidad, pero
+	// no a Efectivo ni a MP (no tienen medio de cobro al momento del alta).
+	const fiadosDelDia = tiendaMock.fiados.filter((f) => f.fecha === dia);
+	const fiadosTotal = fiadosDelDia.reduce((acc, f) => acc + f.importe, 0);
+	const total_ventas = total_efectivo + total_mp + fiadosTotal;
+	const cantidad_ventas = ventasDelDia.length + fiadosDelDia.length;
 
 	// Margen bruto: (precio_unitario − COALESCE(precio_costo, 0)) × cantidad,
 	// con el costo ACTUAL del producto (mismo JOIN del SQL). Las devoluciones
@@ -650,10 +659,17 @@ export function mockResumenDiario(fecha: string): ResumenCierre {
 	const montoAcreditado = tiendaMock.pagosMp
 		.filter((p) => p.fecha_aprobacion?.startsWith(dia))
 		.reduce((acc, p) => acc + p.monto, 0);
+	// Los pagos de fiados por MP figuran del lado registrado de la
+	// conciliación: neutralizan el acreditado de la API (no suman al Total).
+	const pagosFiadosMpDia = tiendaMock.pagosFiados
+		.filter((p) => p.fecha === dia && p.medio === 'mercado_pago')
+		.reduce((acc, p) => acc + p.monto, 0);
 	const montoRegistrado =
 		ventasDelDia
 			.filter((v) => v.medio_pago === 'mercado_pago' || v.medio_pago === 'mixto')
-			.reduce((acc, v) => acc + v.monto_mp, 0) - sumaDevuelto('mercado_pago');
+			.reduce((acc, v) => acc + v.monto_mp, 0) -
+		sumaDevuelto('mercado_pago') +
+		pagosFiadosMpDia;
 	const delta_mp = montoAcreditado - montoRegistrado;
 
 	return {
@@ -844,6 +860,8 @@ interface TotalesRango {
 	egresosEfectivo: number;
 	egresosMp: number;
 	cantidadEgresos: number;
+	pagosFiadosEfectivo: number;
+	pagosFiadosMp: number;
 	mpAcreditado: number;
 	comisionesMp: number;
 }
@@ -858,6 +876,9 @@ function totalesDelRango(desde: string, hasta: string): TotalesRango {
 		return dia >= desde && dia <= hasta;
 	});
 	const egresos = tiendaMock.egresos.filter((e) => e.fecha >= desde && e.fecha <= hasta);
+	const pagosFiados = tiendaMock.pagosFiados.filter(
+		(p) => p.fecha >= desde && p.fecha <= hasta
+	);
 
 	const sumaDevuelto = (medio: string) =>
 		devoluciones
@@ -894,6 +915,12 @@ function totalesDelRango(desde: string, hasta: string): TotalesRango {
 			.filter((e) => e.medio === 'mercado_pago')
 			.reduce((acc, e) => acc + e.monto, 0),
 		cantidadEgresos: egresos.length,
+		pagosFiadosEfectivo: pagosFiados
+			.filter((p) => p.medio === 'efectivo')
+			.reduce((acc, p) => acc + p.monto, 0),
+		pagosFiadosMp: pagosFiados
+			.filter((p) => p.medio === 'mercado_pago')
+			.reduce((acc, p) => acc + p.monto, 0),
 		mpAcreditado,
 		comisionesMp
 	};
@@ -962,6 +989,8 @@ function saldoParaPeriodo(
 					egresosEfectivo: 0,
 					egresosMp: 0,
 					cantidadEgresos: 0,
+					pagosFiadosEfectivo: 0,
+					pagosFiadosMp: 0,
 					mpAcreditado: 0,
 					comisionesMp: 0
 				};
@@ -974,12 +1003,14 @@ function saldoParaPeriodo(
 				baseEfectivo +
 				movimientos.ventasEfectivo -
 				movimientos.devolucionesEfectivo -
-				movimientos.egresosEfectivo,
+				movimientos.egresosEfectivo +
+				movimientos.pagosFiadosEfectivo,
 			mp_inicial:
 				baseMp +
 				movimientos.mpAcreditado -
 				movimientos.devolucionesMp -
-				movimientos.egresosMp,
+				movimientos.egresosMp +
+				movimientos.pagosFiadosMp,
 			efectivo_real: null,
 			mp_real: null,
 			notas: null
@@ -998,12 +1029,14 @@ export function mockResumenFinanzas(tipo: TipoPeriodo, referencia: string): Resu
 		saldo.efectivo_inicial +
 		totales.ventasEfectivo -
 		totales.devolucionesEfectivo -
-		totales.egresosEfectivo;
+		totales.egresosEfectivo +
+		totales.pagosFiadosEfectivo;
 	const mpCalculado =
 		saldo.mp_inicial +
 		totales.mpAcreditado -
 		totales.devolucionesMp -
-		totales.egresosMp;
+		totales.egresosMp +
+		totales.pagosFiadosMp;
 	const totalCalculado = efectivoCalculado + mpCalculado;
 
 	const totalReal =
@@ -1030,6 +1063,8 @@ export function mockResumenFinanzas(tipo: TipoPeriodo, referencia: string): Resu
 		devoluciones_mp: totales.devolucionesMp,
 		egresos_efectivo: totales.egresosEfectivo,
 		egresos_mp: totales.egresosMp,
+		pagos_fiados_efectivo: totales.pagosFiadosEfectivo,
+		pagos_fiados_mp: totales.pagosFiadosMp,
 		mp_acreditado: totales.mpAcreditado,
 		comisiones_mp: totales.comisionesMp,
 		efectivo_calculado: efectivoCalculado,
@@ -1449,6 +1484,7 @@ function guardarFiado(nuevo: NuevoFiado, preparado: FiadoPreparado): Fiado {
 /** `crear_fiado(nuevo)`: valida, descuenta stock y vincula el fiado a un producto activo. */
 export function mockCrearFiado(nuevo: NuevoFiado): Fiado {
 	const preparado = prepararFiado(nuevo);
+	if (mockCajaEstaCerrada(preparado.fecha)) throw new Error(MENSAJE_CAJA_CERRADA_FIADO);
 	validarStockFiados([preparado]);
 	return guardarFiado(nuevo, preparado);
 }
@@ -1457,6 +1493,9 @@ export function mockCrearFiado(nuevo: NuevoFiado): Fiado {
 export function mockCrearFiados(nuevos: NuevoFiado[]): Fiado[] {
 	if (nuevos.length === 0) throw new Error('Agregá al menos un producto al carrito');
 	const preparados = nuevos.map((nuevo) => prepararFiado(nuevo));
+	for (const preparado of preparados) {
+		if (mockCajaEstaCerrada(preparado.fecha)) throw new Error(MENSAJE_CAJA_CERRADA_FIADO);
+	}
 	validarStockFiados(preparados);
 	return preparados.map((preparado, indice) => guardarFiado(nuevos[indice], preparado));
 }
@@ -1465,8 +1504,12 @@ export function mockCrearFiados(nuevos: NuevoFiado[]): Fiado[] {
 export function mockRegistrarPagoFiado(pago: NuevoPagoFiado): FiadoConPagos {
 	if (pago.fiado_id <= 0) throw new Error('El fiado indicado no es válido');
 	if (pago.monto <= 0) throw new Error('El monto del pago debe ser mayor a cero');
+	if (pago.medio !== 'efectivo' && pago.medio !== 'mercado_pago') {
+		throw new Error('El medio de pago del fiado debe ser efectivo o mercado_pago');
+	}
 	const error = validarFecha(pago.fecha);
 	if (error) throw new Error(error);
+	if (mockCajaEstaCerrada(pago.fecha.trim())) throw new Error(MENSAJE_CAJA_CERRADA_FIADO);
 
 	const fiado = tiendaMock.fiados.find((f) => f.id === pago.fiado_id);
 	if (!fiado) throw new Error('El fiado no existe');
@@ -1485,6 +1528,7 @@ export function mockRegistrarPagoFiado(pago: NuevoPagoFiado): FiadoConPagos {
 		fiado_id: pago.fiado_id,
 		monto: pago.monto,
 		fecha: pago.fecha.trim(),
+		medio: pago.medio,
 		creado_en: horaLocalIso()
 	};
 	tiendaMock.pagosFiados = [...tiendaMock.pagosFiados, nuevoPago];
@@ -1501,6 +1545,7 @@ export function mockEliminarFiado(id: number): void {
 	if (!fiado) {
 		throw new Error('El fiado no existe');
 	}
+	if (mockCajaEstaCerrada(fiado.fecha)) throw new Error(MENSAJE_CAJA_CERRADA_FIADO);
 	const producto = tiendaMock.productos.find((p) => p.id === fiado.producto_id);
 	if (producto) producto.stock += fiado.cantidad;
 	tiendaMock.fiados = tiendaMock.fiados.filter((f) => f.id !== id);

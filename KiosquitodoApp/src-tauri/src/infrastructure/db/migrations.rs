@@ -38,6 +38,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (4, include_str!("migrations/004_fiados.sql")),
     (5, include_str!("migrations/005_fiado_movimientos.sql")),
     (6, include_str!("migrations/006_personas.sql")),
+    (7, include_str!("migrations/007_fiado_pagos_medio.sql")),
 ];
 
 /// Migración de datos de la versión 6: crea una persona por cada nombre
@@ -216,7 +217,7 @@ mod tests {
         let version: i32 = conn
             .query_row("SELECT MAX(version) FROM schema_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 6);
+        assert_eq!(version, 7);
     }
 
     #[test]
@@ -229,7 +230,7 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM schema_version", [], |r| r.get(0))
             .unwrap();
         assert_eq!(
-            filas, 6,
+            filas, 7,
             "no debe volver a registrar las migraciones aplicadas"
         );
     }

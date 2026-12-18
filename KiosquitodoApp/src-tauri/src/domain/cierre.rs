@@ -8,18 +8,18 @@ use serde::{Deserialize, Serialize};
 /// Resumen del día para el cierre de caja (Módulo 4 del SPEC).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResumenCierre {
-    /// Suma de montos en efectivo del día (centavos).
+    /// Suma de montos en efectivo del día (centavos). No incluye fiados.
     pub total_efectivo: i64,
-    /// Suma de montos con MP del día (centavos).
+    /// Suma de montos con MP del día (centavos). No incluye fiados.
     pub total_mp: i64,
-    /// Suma de todos los montos del día (centavos).
+    /// Suma de todos los montos del día: efectivo + MP + fiados sin medio.
     pub total_ventas: i64,
-    /// Cantidad de transacciones del día.
+    /// Cantidad de operaciones del día: ventas + fiados dados de alta.
     pub cantidad_ventas: i64,
-    /// Margen bruto estimado (precio_venta − precio_costo).
+    /// Margen bruto estimado (precio_venta − precio_costo). No incluye fiados.
     pub margen_bruto: i64,
-    /// Delta de conciliación: Σ mp_pagos.monto − Σ ventas.monto_mp.
-    /// Positivo = la API muestra más de lo registrado.
+    /// Delta de conciliación: Σ mp_pagos.monto − Σ ventas.monto_mp + reintegros MP
+    /// − pagos de fiados cobrados por MP. Positivo = la API muestra más de lo registrado.
     pub delta_mp: i64,
 }
 

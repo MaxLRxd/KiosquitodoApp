@@ -216,6 +216,8 @@ pub struct ResumenDatos {
     pub ventas: TotalesMedio,
     pub devoluciones: TotalesMedio,
     pub egresos: TotalesMedio,
+    /// Pagos de fiados del rango, separados por medio (impactan caja/MP).
+    pub pagos_fiados: TotalesMedio,
     pub mp_acreditado: i64,
     /// Comisiones de Mercado Pago informadas por la conciliación (M6).
     pub comisiones_mp: i64,
@@ -235,6 +237,10 @@ pub struct ResumenFinanzas {
     pub devoluciones_mp: i64,
     pub egresos_efectivo: i64,
     pub egresos_mp: i64,
+    /// Pagos de fiados cobrados en efectivo dentro del período.
+    pub pagos_fiados_efectivo: i64,
+    /// Pagos de fiados cobrados por Mercado Pago dentro del período.
+    pub pagos_fiados_mp: i64,
     pub mp_acreditado: i64,
     /// Comisiones de Mercado Pago descontadas del neto MP.
     pub comisiones_mp: i64,
@@ -264,13 +270,19 @@ pub fn calcular_resumen(
     ventas: TotalesMedio,
     devoluciones: TotalesMedio,
     egresos: TotalesMedio,
+    pagos_fiados: TotalesMedio,
     mp_acreditado: i64,
     comisiones_mp: i64,
     inicial_automatico: bool,
 ) -> ResumenFinanzas {
+    // Los pagos de fiados son ingresos reales de caja: suman al calculado
+    // según el medio con el que se cobraron. En MP no se descuenta comisión
+    // porque la conciliación no la informa para estos cobros.
     let efectivo_calculado =
-        saldo.efectivo_inicial + ventas.efectivo - devoluciones.efectivo - egresos.efectivo;
-    let mp_calculado = saldo.mp_inicial + mp_acreditado - devoluciones.mp - egresos.mp;
+        saldo.efectivo_inicial + ventas.efectivo - devoluciones.efectivo - egresos.efectivo
+            + pagos_fiados.efectivo;
+    let mp_calculado =
+        saldo.mp_inicial + mp_acreditado - devoluciones.mp - egresos.mp + pagos_fiados.mp;
     let total_calculado = efectivo_calculado + mp_calculado;
 
     let total_real = match (saldo.efectivo_real, saldo.mp_real) {
@@ -296,6 +308,8 @@ pub fn calcular_resumen(
         devoluciones_mp: devoluciones.mp,
         egresos_efectivo: egresos.efectivo,
         egresos_mp: egresos.mp,
+        pagos_fiados_efectivo: pagos_fiados.efectivo,
+        pagos_fiados_mp: pagos_fiados.mp,
         mp_acreditado,
         comisiones_mp,
         efectivo_calculado,
@@ -495,6 +509,7 @@ mod tests {
                 mp: 3_000,
                 cantidad: 2,
             },
+            TotalesMedio::default(),
             7_750,
             250,
             false,
@@ -522,6 +537,7 @@ mod tests {
             TotalesMedio::default(),
             TotalesMedio::default(),
             TotalesMedio::default(),
+            TotalesMedio::default(),
             0,
             0,
             false,
@@ -529,6 +545,41 @@ mod tests {
         assert_eq!(resumen.total_calculado, 0);
         assert_eq!(resumen.diferencia_total, None);
         assert_eq!(resumen.total_real, None);
+    }
+
+    #[test]
+    fn pagos_de_fiados_suman_al_calculado_segun_medio() {
+        let saldo = SaldoPeriodo {
+            tipo: TipoPeriodo::Dia,
+            inicio: "2026-11-27".into(),
+            efectivo_inicial: 10_000,
+            mp_inicial: 5_000,
+            efectivo_real: None,
+            mp_real: None,
+            notas: None,
+        };
+        let resumen = calcular_resumen(
+            TipoPeriodo::Dia,
+            fecha(2026, 11, 27),
+            fecha(2026, 11, 27),
+            &saldo,
+            TotalesMedio::default(),
+            TotalesMedio::default(),
+            TotalesMedio::default(),
+            TotalesMedio {
+                efectivo: 3_000,
+                mp: 2_000,
+                cantidad: 2,
+            },
+            0,
+            0,
+            false,
+        );
+        assert_eq!(resumen.pagos_fiados_efectivo, 3_000);
+        assert_eq!(resumen.pagos_fiados_mp, 2_000);
+        assert_eq!(resumen.efectivo_calculado, 13_000);
+        assert_eq!(resumen.mp_calculado, 7_000);
+        assert_eq!(resumen.total_calculado, 20_000);
     }
 
     #[test]

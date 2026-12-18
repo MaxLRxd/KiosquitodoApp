@@ -218,10 +218,10 @@
 	<div class="page-header">
 		<div>
 			<p class="eyebrow">Post-venta</p>
-			<h1 class="page-title mt-1">Devoluciones</h1>
+			<h1 class="page-title mt-1">Ventas</h1>
 			<p class="page-subtitle">
-				Devolución total o parcial de una venta existente. Al confirmar, el stock de los productos
-				devueltos se incrementa automáticamente.
+				Ventas y devoluciones: devolución total o parcial de una venta existente. Al confirmar, el
+				stock de los productos devueltos se incrementa automáticamente.
 			</p>
 		</div>
 	</div>

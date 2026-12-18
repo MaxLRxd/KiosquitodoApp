@@ -23,6 +23,7 @@
 	import SelectorPersona from '$lib/components/SelectorPersona.svelte';
 	import type {
 		FiadoConPagos,
+		MedioPagoFiado,
 		NuevoFiado,
 		NuevoPagoFiado,
 		Persona,
@@ -61,6 +62,7 @@
 	let pagoFiado = $state<FiadoConPagos | null>(null);
 	let pMonto = $state('');
 	let pFecha = $state(fechaLocalIso(new Date()));
+	let pMedio = $state<MedioPagoFiado>('efectivo');
 	let pagando = $state(false);
 	let montoPagoInput = $state<HTMLInputElement | null>(null);
 
@@ -287,6 +289,7 @@
 		pagoFiado = item;
 		pMonto = pesosParaInput(item.fiado.saldo);
 		pFecha = fechaLocalIso(new Date());
+		pMedio = 'efectivo';
 		pagoAbierto = true;
 		await tick();
 		montoPagoInput?.select();
@@ -300,11 +303,16 @@
 			return;
 		}
 		if (!esFechaValida(pFecha, 'La fecha del pago')) return;
+		if (pMedio !== 'efectivo' && pMedio !== 'mercado_pago') {
+			notificar('Elegí Efectivo o Mercado Pago como medio de pago', 'warn', true);
+			return;
+		}
 
 		const pago: NuevoPagoFiado = {
 			fiado_id: pagoFiado.fiado.id,
 			monto,
-			fecha: pFecha
+			fecha: pFecha,
+			medio: pMedio
 		};
 		pagando = true;
 		try {
@@ -635,7 +643,11 @@
 															<li
 																class="flex items-center justify-between gap-2 text-[11px] text-slate-500"
 															>
-																<span>Pago del {pago.fecha}</span>
+																<span
+																	>Pago del {pago.fecha} · {pago.medio === 'mercado_pago'
+																		? 'Mercado Pago'
+																		: 'Efectivo'}</span
+																>
 																<span class="font-semibold tabular-nums text-emerald-700">
 																	{formatearPesos(pago.monto)}
 																</span>
@@ -721,10 +733,17 @@
 						<input bind:value={pFecha} type="date" class="input" />
 					</label>
 				</div>
+				<label class="label">
+					Medio de pago *
+					<select bind:value={pMedio} class="input" required>
+						<option value="efectivo">Efectivo</option>
+						<option value="mercado_pago">Mercado Pago</option>
+					</select>
+				</label>
 				<p class="text-[11px] leading-relaxed text-slate-500">
 					Podés ingresar un pago parcial; el saldo baja automáticamente. El máximo es {formatearPesos(
 						pagoFiado.fiado.saldo
-					)}.
+					)}. El medio elegido se integra con Cierre de caja y Finanzas.
 				</p>
 				<div class="flex justify-end gap-2 pt-2">
 					<button

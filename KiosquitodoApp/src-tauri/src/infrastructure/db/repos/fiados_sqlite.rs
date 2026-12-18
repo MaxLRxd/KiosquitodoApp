@@ -1,6 +1,8 @@
 //! Implementación SQLite del repositorio de fiados.
 
-use crate::domain::fiados::{Fiado, FiadoConPagos, NuevoFiado, NuevoPagoFiado, PagoFiado, Persona};
+use crate::domain::fiados::{
+    Fiado, FiadoConPagos, MedioPagoFiado, NuevoFiado, NuevoPagoFiado, PagoFiado, Persona,
+};
 use crate::errors::{AppError, AppResult};
 use crate::infrastructure::db::DbConn;
 use crate::ports::fiados_repo::FiadosRepo;
@@ -12,7 +14,7 @@ const COLUMNAS_FIADO: &str = "f.id, f.persona_id, p.nombre, f.producto_id, f.pro
     f.importe - COALESCE((SELECT SUM(pg.monto) FROM fiado_pagos pg WHERE pg.fiado_id = f.id), 0), \
     f.creado_en";
 
-const COLUMNAS_PAGO: &str = "id, fiado_id, monto, fecha, creado_en";
+const COLUMNAS_PAGO: &str = "id, fiado_id, monto, fecha, medio, creado_en";
 
 const JOIN_PERSONA: &str = "FROM fiados f JOIN personas p ON p.id = f.persona_id";
 
@@ -40,12 +42,14 @@ fn fila_a_persona(row: &Row) -> rusqlite::Result<Persona> {
 }
 
 fn fila_a_pago(row: &Row) -> rusqlite::Result<PagoFiado> {
+    let medio: String = row.get(4)?;
     Ok(PagoFiado {
         id: row.get(0)?,
         fiado_id: row.get(1)?,
         monto: row.get(2)?,
         fecha: row.get(3)?,
-        creado_en: row.get(4)?,
+        medio: MedioPagoFiado::desde_str(&medio).unwrap_or(MedioPagoFiado::Efectivo),
+        creado_en: row.get(5)?,
     })
 }
 
@@ -368,8 +372,13 @@ impl FiadosRepo for FiadosSqlite {
     fn registrar_pago(&self, pago: &NuevoPagoFiado) -> AppResult<FiadoConPagos> {
         let conn = self.db.conn.lock().expect("mutex de BD envenenado");
         conn.execute(
-            "INSERT INTO fiado_pagos (fiado_id, monto, fecha) VALUES (?1, ?2, ?3)",
-            params![pago.fiado_id, pago.monto, pago.fecha.trim()],
+            "INSERT INTO fiado_pagos (fiado_id, monto, fecha, medio) VALUES (?1, ?2, ?3, ?4)",
+            params![
+                pago.fiado_id,
+                pago.monto,
+                pago.fecha.trim(),
+                pago.medio.como_str()
+            ],
         )?;
         let fiado = fiado_conn(&conn, pago.fiado_id)?
             .ok_or_else(|| AppError::negocio("El fiado no existe"))?;
@@ -611,12 +620,14 @@ mod tests {
             fiado_id: fiado.id,
             monto: 1_000,
             fecha: "2026-11-28".into(),
+            medio: MedioPagoFiado::Efectivo,
         })
         .unwrap();
         repo.registrar_pago(&NuevoPagoFiado {
             fiado_id: fiado.id,
             monto: 600,
             fecha: "2026-11-29".into(),
+            medio: MedioPagoFiado::MercadoPago,
         })
         .unwrap();
 
@@ -626,6 +637,8 @@ mod tests {
         assert_eq!(listado[0].fiado.saldo, 2_000);
         assert_eq!(listado[0].pagos.len(), 2);
         assert_eq!(listado[0].pagos[0].monto, 1_000);
+        assert_eq!(listado[0].pagos[0].medio, MedioPagoFiado::Efectivo);
+        assert_eq!(listado[0].pagos[1].medio, MedioPagoFiado::MercadoPago);
     }
 
     #[test]
@@ -676,6 +689,7 @@ mod tests {
             fiado_id: fiado.id,
             monto: 2_000,
             fecha: "2026-11-28".into(),
+            medio: MedioPagoFiado::Efectivo,
         })
         .unwrap();
 
@@ -723,6 +737,7 @@ mod tests {
             fiado_id: f2.id,
             monto: 1_000,
             fecha: "2026-11-28".into(),
+            medio: MedioPagoFiado::Efectivo,
         })
         .unwrap();
 

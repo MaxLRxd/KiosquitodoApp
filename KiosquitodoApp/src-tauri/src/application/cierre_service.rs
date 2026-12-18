@@ -11,6 +11,9 @@ pub const MENSAJE_CAJA_CERRADA: &str = "La caja de hoy ya está cerrada. Reabrí
 /// Mensaje al intentar devolver un producto con la caja cerrada.
 pub const MENSAJE_CAJA_CERRADA_DEVOLUCION: &str = "La caja de hoy ya está cerrada. Reabrí la caja desde Cierre de caja para poder hacer devoluciones.";
 
+/// Mensaje al intentar registrar, pagar o eliminar un fiado con la caja del día cerrada.
+pub const MENSAJE_CAJA_CERRADA_FIADO: &str = "La caja de hoy ya está cerrada. Reabrí la caja desde Cierre de caja para poder registrar fiados, pagos o eliminaciones.";
+
 /// Casos de uso de cierre de caja. `CierreRepo` ya consolida el resumen del
 /// día por SQL (totales, margen y delta MP); el servicio coordina la
 /// persistencia y la compactación posterior.
@@ -57,6 +60,11 @@ impl<C: CierreRepo> CierreService<C> {
     /// Impide hacer devoluciones mientras el día esté cerrado.
     pub fn validar_caja_abierta_para_devolucion(&self, fecha: &str) -> AppResult<()> {
         self.validar_caja_abierta_para(fecha, MENSAJE_CAJA_CERRADA_DEVOLUCION)
+    }
+
+    /// Impide registrar, pagar o eliminar fiados mientras el día esté cerrado.
+    pub fn validar_caja_abierta_para_fiado(&self, fecha: &str) -> AppResult<()> {
+        self.validar_caja_abierta_para(fecha, MENSAJE_CAJA_CERRADA_FIADO)
     }
 
     fn validar_caja_abierta_para(&self, fecha: &str, mensaje: &str) -> AppResult<()> {
@@ -277,6 +285,22 @@ mod tests {
 
         s.reabrir_caja("2026-09-10").unwrap();
         assert!(s.validar_caja_abierta_para_devolucion("2026-09-10").is_ok());
+    }
+
+    #[test]
+    fn caja_cerrada_bloquea_fiados_con_mensaje_especifico() {
+        let s = svc(MockCierre::nuevo(vec![]));
+        s.cerrar_caja("2026-09-10").unwrap();
+
+        assert_eq!(
+            s.validar_caja_abierta_para_fiado("2026-09-10")
+                .unwrap_err()
+                .to_string(),
+            format!("Regla de negocio: {MENSAJE_CAJA_CERRADA_FIADO}")
+        );
+
+        s.reabrir_caja("2026-09-10").unwrap();
+        assert!(s.validar_caja_abierta_para_fiado("2026-09-10").is_ok());
     }
 
     #[test]

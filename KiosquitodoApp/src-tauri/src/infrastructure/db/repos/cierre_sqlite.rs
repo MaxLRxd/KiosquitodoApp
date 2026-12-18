@@ -34,10 +34,17 @@ impl CierreSqlite {
 
 impl CierreRepo for CierreSqlite {
     /// Resumen del día por SQL: sumas de ventas + delta MP.
+    ///
+    /// Los fiados dados de alta en la fecha cuentan como operaciones y suman al
+    /// `total_ventas`, pero no a `total_efectivo` ni a `total_mp` (no tienen
+    /// medio de cobro al momento del alta). Los pagos de fiados no vuelven a
+    /// sumar a los totales del día; solo los pagos por Mercado Pago se
+    /// consideran del lado registrado de `delta_mp` para que la conciliación MP
+    /// no los vea como acreditado de más.
     fn resumen_dia(&self, fecha: &str) -> AppResult<ResumenCierre> {
         let conn = self.db.conn.lock().expect("mutex de BD envenenado");
 
-        let (ventas_efectivo, ventas_mp, cantidad_ventas): (i64, i64, i64) = conn.query_row(
+        let (ventas_efectivo, ventas_mp, ventas_cantidad): (i64, i64, i64) = conn.query_row(
             "SELECT \
                COALESCE(SUM(monto_efectivo), 0), \
                COALESCE(SUM(monto_mp), 0), \
@@ -61,9 +68,16 @@ impl CierreRepo for CierreSqlite {
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
 
+        let (fiados_total, fiados_cantidad): (i64, i64) = conn.query_row(
+            "SELECT COALESCE(SUM(importe), 0), COUNT(*) FROM fiados WHERE fecha = ?1",
+            params![fecha],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+
         let total_efectivo = ventas_efectivo - devoluciones_efectivo;
         let total_mp = ventas_mp - devoluciones_mp;
-        let total_ventas = total_efectivo + total_mp;
+        let total_ventas = total_efectivo + total_mp + fiados_total;
+        let cantidad_ventas = ventas_cantidad + fiados_cantidad;
 
         let margen_ventas: i64 = conn
             .query_row(
@@ -109,8 +123,10 @@ impl CierreRepo for CierreSqlite {
                        JOIN devolucion_items di ON di.devolucion_id = d.id \
                        WHERE date(d.creado_en, 'localtime') = ?3 \
                          AND d.medio_reintegro = 'mercado_pago') \
+                    + (SELECT COALESCE(SUM(fp.monto), 0) FROM fiado_pagos fp \
+                       WHERE fp.fecha = ?4 AND fp.medio = 'mercado_pago') \
                  )",
-                params![fecha, fecha, fecha],
+                params![fecha, fecha, fecha, fecha],
                 |row| row.get(0),
             )
             .unwrap_or(0);
@@ -427,5 +443,115 @@ mod tests {
         assert_eq!(lista.len(), 1);
         assert_eq!(lista[0].id, id);
         assert_eq!(lista[0].resumen.total_efectivo, 1000);
+    }
+
+    fn insertar_fiado_con_pago(
+        db: &DbConn,
+        fecha: &str,
+        cantidad: i64,
+        importe: i64,
+        pagos: &[(i64, &str, &str)],
+    ) -> i64 {
+        let conn = db.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO productos (nombre, precio_venta, stock) VALUES ('Fiado', 1000, 100)",
+            [],
+        )
+        .unwrap();
+        let producto_id = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO personas (nombre, nombre_normalizado) VALUES ('Ana', 'ana')",
+            [],
+        )
+        .unwrap();
+        let persona_id = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO fiados \
+             (persona_id, persona, producto_id, producto_nombre, cantidad, importe, fecha) \
+             VALUES (?1, 'Ana', ?2, 'Fiado', ?3, ?4, ?5)",
+            params![persona_id, producto_id, cantidad, importe, fecha],
+        )
+        .unwrap();
+        let fiado_id = conn.last_insert_rowid();
+        for (monto, medio, fecha_pago) in pagos {
+            conn.execute(
+                "INSERT INTO fiado_pagos (fiado_id, monto, fecha, medio) \
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![fiado_id, monto, fecha_pago, medio],
+            )
+            .unwrap();
+        }
+        fiado_id
+    }
+
+    fn db_de_cierres() -> (CierreSqlite, DbConn) {
+        let db = DbConn::abrir_en_memoria().unwrap();
+        (CierreSqlite::new(db.clone()), db)
+    }
+
+    #[test]
+    fn resumen_dia_suma_fiados_al_total_y_cantidad_sin_medio() {
+        let (cierres, db) = db_de_cierres();
+        let hoy = chrono::Local::now().format("%Y-%m-%d").to_string();
+
+        // Día 1: fiado de $10.000 → Total $10.000, cantidad 1, sin efectivo/MP.
+        insertar_fiado_con_pago(&db, &hoy, 2, 10_000, &[]);
+
+        let resumen = cierres.resumen_dia(&hoy).unwrap();
+        assert_eq!(resumen.total_efectivo, 0);
+        assert_eq!(resumen.total_mp, 0);
+        assert_eq!(resumen.total_ventas, 10_000);
+        assert_eq!(resumen.cantidad_ventas, 1);
+        assert_eq!(resumen.margen_bruto, 0);
+        assert_eq!(resumen.delta_mp, 0);
+    }
+
+    #[test]
+    fn resumen_dia_pago_fiado_mp_no_genera_delta_positivo() {
+        let (cierres, db) = db_de_cierres();
+        let hoy = chrono::Local::now().format("%Y-%m-%d").to_string();
+
+        // Día 1: fiado de $10.000. Día 2 (hoy): pago total por Mercado Pago
+        // acreditado en la API.
+        insertar_fiado_con_pago(
+            &db,
+            "2026-11-27",
+            2,
+            10_000,
+            &[(10_000, "mercado_pago", &hoy)],
+        );
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute(
+                "INSERT INTO mp_pagos \
+                 (mp_id, estado, fecha_aprobacion, monto_bruto, monto_neto) \
+                 VALUES ('mp-fiado', 'approved', ?1, 10000, 10000)",
+                params![chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()],
+            )
+            .unwrap();
+        }
+
+        let resumen = cierres.resumen_dia(&hoy).unwrap();
+        // El pago no vuelve a sumar al total ni a efectivo/MP del día.
+        assert_eq!(resumen.total_efectivo, 0);
+        assert_eq!(resumen.total_mp, 0);
+        assert_eq!(resumen.total_ventas, 0);
+        assert_eq!(resumen.cantidad_ventas, 0);
+        // El pago MP queda del lado registrado de la conciliación: delta 0.
+        assert_eq!(resumen.delta_mp, 0);
+    }
+
+    #[test]
+    fn resumen_dia_pago_fiado_efectivo_no_afecta_totales_ni_delta() {
+        let (cierres, db) = db_de_cierres();
+        let hoy = chrono::Local::now().format("%Y-%m-%d").to_string();
+
+        insertar_fiado_con_pago(&db, "2026-11-27", 2, 10_000, &[(10_000, "efectivo", &hoy)]);
+        let resumen = cierres.resumen_dia(&hoy).unwrap();
+        assert_eq!(resumen.total_efectivo, 0);
+        assert_eq!(resumen.total_mp, 0);
+        assert_eq!(resumen.total_ventas, 0);
+        assert_eq!(resumen.cantidad_ventas, 0);
+        assert_eq!(resumen.delta_mp, 0);
     }
 }

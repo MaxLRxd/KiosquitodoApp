@@ -6,11 +6,11 @@ export interface Modulo {
 
 export const MODULOS: Modulo[] = [
 	{ tecla: 'F1', ruta: '/', nombre: 'POS' },
-	{ tecla: 'F2', ruta: '/inventario', nombre: 'Inventario' },
-	{ tecla: 'F3', ruta: '/conciliacion', nombre: 'Conciliación' },
-	{ tecla: 'F4', ruta: '/cierre', nombre: 'Cierre de Caja' },
-	{ tecla: 'F5', ruta: '/configuracion', nombre: 'Configuración' },
-	{ tecla: 'F6', ruta: '/devoluciones', nombre: 'Devoluciones' },
-	{ tecla: 'F7', ruta: '/finanzas', nombre: 'Finanzas' },
-	{ tecla: 'F8', ruta: '/fiados', nombre: 'Fiados' }
+	{ tecla: 'F2', ruta: '/devoluciones', nombre: 'Ventas' },
+	{ tecla: 'F3', ruta: '/fiados', nombre: 'Fiados' },
+	{ tecla: 'F4', ruta: '/conciliacion', nombre: 'Mercado Pago' },
+	{ tecla: 'F5', ruta: '/cierre', nombre: 'Caja' },
+	{ tecla: 'F6', ruta: '/finanzas', nombre: 'Finanzas' },
+	{ tecla: 'F7', ruta: '/inventario', nombre: 'Inventario' },
+	{ tecla: 'F8', ruta: '/configuracion', nombre: 'Configuración' }
 ];

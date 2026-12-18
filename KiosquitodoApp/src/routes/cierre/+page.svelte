@@ -139,8 +139,10 @@
 			<h1 class="page-title mt-1">Cierre de caja</h1>
 			<p class="page-subtitle">
 				Resumen diario con totales, margen bruto estimado y diferencia de Mercado Pago. Las
-				devoluciones descuentan el total según el medio de reintegro. Al cerrar, se impiden
-				nuevas ventas y devoluciones hasta que reabras la caja.
+				devoluciones descuentan el total según el medio de reintegro. Los fiados dados de alta en
+				el día suman al Total y a la cantidad de operaciones, sin sumarse a Efectivo ni a Mercado
+				Pago. Al cerrar, se impiden nuevas ventas, devoluciones y operaciones de fiados hasta que
+				reabras la caja.
 			</p>
 		</div>
 		<div class="flex flex-wrap items-center gap-3">
@@ -173,7 +175,7 @@
 			<div class="stat-card">
 				<p class="stat-label">Total</p>
 				<p class="stat-value">{formatearPesos(resumen.total_ventas)}</p>
-				<p class="stat-hint">Neto tras devoluciones</p>
+				<p class="stat-hint">Ventas + fiados − devoluciones</p>
 			</div>
 			<div class="stat-card">
 				<p class="stat-label">Efectivo</p>

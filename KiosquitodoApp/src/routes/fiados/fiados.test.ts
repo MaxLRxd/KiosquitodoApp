@@ -123,4 +123,38 @@ describe('Fiados', () => {
 			expect(screen.queryByRole('dialog', { name: 'Unificar persona' })).not.toBeInTheDocument()
 		);
 	});
+
+	it('exige elegir Efectivo o Mercado Pago al registrar un pago', async () => {
+		const ana = mockCrearPersona('Ana');
+		mockCrearFiado({
+			persona_id: ana.id,
+			producto_id: 1,
+			cantidad: 1,
+			importe: 180000,
+			fecha: '2026-11-20'
+		});
+		render(Page);
+		await esperarCarga();
+
+		await fireEvent.click(await screen.findByRole('button', { name: /Ana/ }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Registrar pago' }));
+
+		const dialogo = screen.getByRole('dialog', { name: 'Registrar pago' });
+		const selector = within(dialogo).getByLabelText(/Medio de pago/);
+		expect((selector as HTMLSelectElement).value).toBe('efectivo');
+		expect(within(dialogo).getByRole('option', { name: 'Efectivo' })).toBeInTheDocument();
+		expect(within(dialogo).getByRole('option', { name: 'Mercado Pago' })).toBeInTheDocument();
+
+		await fireEvent.change(selector, { target: { value: 'mercado_pago' } });
+		await fireEvent.click(within(dialogo).getByRole('button', { name: 'Registrar pago' }));
+
+		await waitFor(() => expect(tiendaMock.pagosFiados).toHaveLength(1));
+		expect(tiendaMock.pagosFiados[0]).toMatchObject({
+			monto: 180000,
+			medio: 'mercado_pago'
+		});
+		await waitFor(() =>
+			expect(screen.queryByRole('dialog', { name: 'Registrar pago' })).not.toBeInTheDocument()
+		);
+	});
 });

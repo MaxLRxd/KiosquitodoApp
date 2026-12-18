@@ -85,6 +85,31 @@ pub struct NuevoFiado {
     pub fecha: String,
 }
 
+/// Medio con el que se pagó un fiado.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MedioPagoFiado {
+    Efectivo,
+    MercadoPago,
+}
+
+impl MedioPagoFiado {
+    pub fn como_str(self) -> &'static str {
+        match self {
+            Self::Efectivo => "efectivo",
+            Self::MercadoPago => "mercado_pago",
+        }
+    }
+
+    pub fn desde_str(valor: &str) -> Option<Self> {
+        match valor.trim() {
+            "efectivo" => Some(Self::Efectivo),
+            "mercado_pago" => Some(Self::MercadoPago),
+            _ => None,
+        }
+    }
+}
+
 /// Pago (total o parcial) aplicado a un fiado.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PagoFiado {
@@ -92,6 +117,7 @@ pub struct PagoFiado {
     pub fiado_id: i64,
     pub monto: i64,
     pub fecha: String,
+    pub medio: MedioPagoFiado,
     pub creado_en: String,
 }
 
@@ -101,6 +127,7 @@ pub struct NuevoPagoFiado {
     pub fiado_id: i64,
     pub monto: i64,
     pub fecha: String,
+    pub medio: MedioPagoFiado,
 }
 
 /// Un fiado junto con el detalle de sus pagos.
@@ -232,6 +259,7 @@ mod tests {
                 fiado_id: id,
                 monto: *monto,
                 fecha: fecha.into(),
+                medio: MedioPagoFiado::Efectivo,
                 creado_en: format!("{fecha}T12:00:00Z"),
             })
             .collect();
@@ -360,6 +388,7 @@ mod tests {
             fiado_id: 1,
             monto: 1_000,
             fecha: "2026-11-27".into(),
+            medio: MedioPagoFiado::Efectivo,
         };
         assert!(validar_pago(&valido).is_ok());
         assert!(validar_pago(&NuevoPagoFiado {
@@ -374,8 +403,28 @@ mod tests {
         .is_err());
         assert!(validar_pago(&NuevoPagoFiado {
             fecha: "2026-13-01".into(),
-            ..valido
+            ..valido.clone()
         })
         .is_err());
+        assert!(validar_pago(&NuevoPagoFiado {
+            medio: MedioPagoFiado::MercadoPago,
+            ..valido
+        })
+        .is_ok());
+    }
+
+    #[test]
+    fn medio_pago_fiado_ida_y_vuelta() {
+        assert_eq!(MedioPagoFiado::Efectivo.como_str(), "efectivo");
+        assert_eq!(MedioPagoFiado::MercadoPago.como_str(), "mercado_pago");
+        assert_eq!(
+            MedioPagoFiado::desde_str("mercado_pago"),
+            Some(MedioPagoFiado::MercadoPago)
+        );
+        assert_eq!(
+            MedioPagoFiado::desde_str(" efectivo "),
+            Some(MedioPagoFiado::Efectivo)
+        );
+        assert_eq!(MedioPagoFiado::desde_str("otro"), None);
     }
 }

@@ -3,6 +3,7 @@ import {
 	ejecutarMock,
 	MENSAJE_CAJA_CERRADA,
 	MENSAJE_CAJA_CERRADA_DEVOLUCION,
+	MENSAJE_CAJA_CERRADA_FIADO,
 	mockActualizarProducto,
 	mockAjustarStock,
 	mockBuscarProductoPorBarcode,
@@ -426,6 +427,83 @@ describe('mock: cierre de caja', () => {
 		expect(await ejecutarMock<boolean>('caja_esta_cerrada', { fecha: hoy() })).toBe(false);
 		const csv = await ejecutarMock<string>('exportar_cierres_csv', { desde: '', hasta: '' });
 		expect(csv.startsWith('fecha,total_efectivo')).toBe(true);
+	});
+
+	it('los fiados suman al Total y a la cantidad sin asignarse a efectivo ni MP', () => {
+		const ana = mockCrearPersona('Ana');
+		mockCrearFiado({
+			persona_id: ana.id,
+			producto_id: 1,
+			cantidad: 2,
+			importe: 10_000,
+			fecha: hoy()
+		});
+
+		const r = mockResumenDiario(hoy());
+		expect(r.total_efectivo).toBe(0);
+		expect(r.total_mp).toBe(0);
+		expect(r.total_ventas).toBe(10_000);
+		expect(r.cantidad_ventas).toBe(1);
+		expect(r.delta_mp).toBe(0);
+	});
+
+	it('un pago de fiado por MP neutraliza el delta sin sumar al Total del día del pago', () => {
+		const ana = mockCrearPersona('Ana');
+		const fiado = mockCrearFiado({
+			persona_id: ana.id,
+			producto_id: 1,
+			cantidad: 2,
+			importe: 10_000,
+			fecha: '2026-11-27'
+		});
+		mockRegistrarPagoFiado({
+			fiado_id: fiado.id,
+			monto: 10_000,
+			fecha: hoy(),
+			medio: 'mercado_pago'
+		});
+		tiendaMock.pagosMp.push({
+			id: 1,
+			mp_id: 'mp-fiado',
+			fecha_aprobacion: `${hoy()}T12:00:00`,
+			monto: 10_000,
+			monto_neto: 10_000,
+			descripcion: null,
+			venta_id: null,
+			conciliado: true
+		});
+
+		const r = mockResumenDiario(hoy());
+		expect(r.total_efectivo).toBe(0);
+		expect(r.total_mp).toBe(0);
+		expect(r.total_ventas).toBe(0);
+		expect(r.cantidad_ventas).toBe(0);
+		// Acreditado 10.000 − (ventas MP 0 + pagos fiados MP 10.000) = 0.
+		expect(r.delta_mp).toBe(0);
+	});
+
+	it('un pago de fiado en efectivo no afecta totales ni delta del día del pago', () => {
+		const ana = mockCrearPersona('Ana');
+		const fiado = mockCrearFiado({
+			persona_id: ana.id,
+			producto_id: 1,
+			cantidad: 2,
+			importe: 10_000,
+			fecha: '2026-11-27'
+		});
+		mockRegistrarPagoFiado({
+			fiado_id: fiado.id,
+			monto: 10_000,
+			fecha: hoy(),
+			medio: 'efectivo'
+		});
+
+		const r = mockResumenDiario(hoy());
+		expect(r.total_efectivo).toBe(0);
+		expect(r.total_mp).toBe(0);
+		expect(r.total_ventas).toBe(0);
+		expect(r.cantidad_ventas).toBe(0);
+		expect(r.delta_mp).toBe(0);
 	});
 });
 
@@ -988,6 +1066,64 @@ describe('mock: comandos de finanzas', () => {
 			})
 		).toThrow(/YYYY-MM-DD/);
 	});
+
+	it('los pagos de fiados impactan en el calculado según su medio y en el saldo heredado', async () => {
+		const ana = mockCrearPersona('Ana');
+		const fiado = mockCrearFiado({
+			persona_id: ana.id,
+			producto_id: 1,
+			cantidad: 1,
+			importe: 10_000,
+			fecha: '2026-11-20'
+		});
+		mockRegistrarPagoFiado({
+			fiado_id: fiado.id,
+			monto: 3_000,
+			fecha: '2026-11-26',
+			medio: 'efectivo'
+		});
+		mockRegistrarPagoFiado({
+			fiado_id: fiado.id,
+			monto: 2_000,
+			fecha: '2026-11-27',
+			medio: 'mercado_pago'
+		});
+
+		await ejecutarMock('guardar_saldo_periodo', {
+			saldo: {
+				tipo: 'dia',
+				inicio: '2026-11-26',
+				efectivo_inicial: 10_000,
+				mp_inicial: 5_000,
+				efectivo_real: null,
+				mp_real: null,
+				notas: null
+			}
+		});
+
+		const resumen26 = await ejecutarMock<ResumenFinanzas>('resumen_finanzas', {
+			tipo: 'dia',
+			referencia: '2026-11-26'
+		});
+		expect(resumen26.pagos_fiados_efectivo).toBe(3_000);
+		expect(resumen26.pagos_fiados_mp).toBe(0);
+		expect(resumen26.efectivo_calculado).toBe(13_000);
+		expect(resumen26.mp_calculado).toBe(5_000);
+
+		const resumen27 = await ejecutarMock<ResumenFinanzas>('resumen_finanzas', {
+			tipo: 'dia',
+			referencia: '2026-11-27'
+		});
+		expect(resumen27.pagos_fiados_efectivo).toBe(0);
+		expect(resumen27.pagos_fiados_mp).toBe(2_000);
+		// El saldo del 26 se hereda con el pago en efectivo ya incluido.
+		expect(resumen27.efectivo_inicial).toBe(13_000);
+		expect(resumen27.mp_inicial).toBe(5_000);
+		expect(resumen27.efectivo_calculado).toBe(13_000);
+		expect(resumen27.mp_calculado).toBe(7_000);
+		expect(resumen27.total_calculado).toBe(20_000);
+		expect(resumen27.inicial_automatico).toBe(true);
+	});
 });
 
 describe('mock: personas y fiados', () => {
@@ -1046,7 +1182,12 @@ describe('mock: personas y fiados', () => {
 		const f2 = mockCrearFiado(
 			fiado({ persona_id: pepito.id, cantidad: 1, importe: 400000 })
 		);
-		mockRegistrarPagoFiado({ fiado_id: f2.id, monto: 100000, fecha: '2026-11-28' });
+		mockRegistrarPagoFiado({
+			fiado_id: f2.id,
+			monto: 100000,
+			fecha: '2026-11-28',
+			medio: 'efectivo'
+		});
 
 		const principal = mockUnificarPersonas(pepe.id, pepito.id);
 		expect(principal).toEqual({ id: pepe.id, nombre: 'Pepe' });
@@ -1141,19 +1282,23 @@ describe('mock: personas y fiados', () => {
 		const primero = mockRegistrarPagoFiado({
 			fiado_id: creado.id,
 			monto: 100000,
-			fecha: '2026-11-28'
+			fecha: '2026-11-28',
+			medio: 'efectivo'
 		});
 		expect(primero.fiado.pagado).toBe(100000);
 		expect(primero.fiado.saldo).toBe(260000);
 		expect(primero.pagos).toHaveLength(1);
+		expect(primero.pagos[0].medio).toBe('efectivo');
 
 		const segundo = mockRegistrarPagoFiado({
 			fiado_id: creado.id,
 			monto: 260000,
-			fecha: '2026-11-29'
+			fecha: '2026-11-29',
+			medio: 'mercado_pago'
 		});
 		expect(segundo.fiado.pagado).toBe(360000);
 		expect(segundo.fiado.saldo).toBe(0);
+		expect(segundo.pagos[1].medio).toBe('mercado_pago');
 		expect(mockListarFiados()[0].saldo).toBe(0);
 	});
 
@@ -1164,13 +1309,24 @@ describe('mock: personas y fiados', () => {
 			mockRegistrarPagoFiado({
 				fiado_id: creado.id,
 				monto: 100001,
-				fecha: '2026-11-28'
+				fecha: '2026-11-28',
+				medio: 'efectivo'
 			})
 		).toThrow(/supera el saldo pendiente/);
 
-		mockRegistrarPagoFiado({ fiado_id: creado.id, monto: 100000, fecha: '2026-11-28' });
+		mockRegistrarPagoFiado({
+			fiado_id: creado.id,
+			monto: 100000,
+			fecha: '2026-11-28',
+			medio: 'efectivo'
+		});
 		expect(() =>
-			mockRegistrarPagoFiado({ fiado_id: creado.id, monto: 1, fecha: '2026-11-29' })
+			mockRegistrarPagoFiado({
+				fiado_id: creado.id,
+				monto: 1,
+				fecha: '2026-11-29',
+				medio: 'mercado_pago'
+			})
 		).toThrow(/ya está pago/);
 	});
 
@@ -1178,7 +1334,12 @@ describe('mock: personas y fiados', () => {
 		const stockPrevio = tiendaMock.productos.find((p) => p.id === 1)!.stock;
 		const creado = mockCrearFiado(fiado({ persona_id: persona('Ana').id }));
 		expect(tiendaMock.productos.find((p) => p.id === 1)?.stock).toBe(stockPrevio - 2);
-		mockRegistrarPagoFiado({ fiado_id: creado.id, monto: 1000, fecha: '2026-11-28' });
+		mockRegistrarPagoFiado({
+			fiado_id: creado.id,
+			monto: 1000,
+			fecha: '2026-11-28',
+			medio: 'efectivo'
+		});
 
 		mockEliminarFiado(creado.id);
 		expect(mockListarFiados()).toEqual([]);
@@ -1272,10 +1433,11 @@ describe('mock: personas y fiados', () => {
 		expect(listado[0].fiados[0].fiado.id).toBe(creado.id);
 
 		await ejecutarMock('registrar_pago_fiado', {
-			pago: { fiado_id: creado.id, monto: 60000, fecha: '2026-11-28' }
+			pago: { fiado_id: creado.id, monto: 60000, fecha: '2026-11-28', medio: 'mercado_pago' }
 		});
 		const actualizado = await ejecutarMock<PersonaFiados[]>('listar_fiados', {});
 		expect(actualizado[0].saldo).toBe(300000);
+		expect(actualizado[0].fiados[0].pagos[0].medio).toBe('mercado_pago');
 
 		await ejecutarMock('unificar_personas', {
 			principal_id: pepe.id,
@@ -1285,5 +1447,59 @@ describe('mock: personas y fiados', () => {
 
 		await ejecutarMock('eliminar_fiado', { id: creado.id });
 		expect(await ejecutarMock<PersonaFiados[]>('listar_fiados', {})).toEqual([]);
+	});
+
+	it('la caja cerrada bloquea altas, pagos y eliminación de fiados', () => {
+		const ana = persona('Ana');
+		const fiadoCreado = mockCrearFiado(
+			fiado({ persona_id: ana.id, fecha: '2026-11-27', importe: 10000, cantidad: 1 })
+		);
+		mockCerrarCaja('2026-11-27');
+		const stockPrevio = tiendaMock.productos.find((p) => p.id === 1)!.stock;
+
+		expect(() =>
+			mockCrearFiado(fiado({ persona_id: ana.id, fecha: '2026-11-27' }))
+		).toThrow(MENSAJE_CAJA_CERRADA_FIADO);
+		expect(() =>
+			mockCrearFiados([
+				fiado({ persona_id: ana.id, fecha: '2026-11-27' }),
+				fiado({ persona_id: ana.id, fecha: '2026-11-27', producto_id: 2 })
+			])
+		).toThrow(MENSAJE_CAJA_CERRADA_FIADO);
+		expect(() =>
+			mockRegistrarPagoFiado({
+				fiado_id: fiadoCreado.id,
+				monto: 1000,
+				fecha: '2026-11-27',
+				medio: 'efectivo'
+			})
+		).toThrow(MENSAJE_CAJA_CERRADA_FIADO);
+		expect(() => mockEliminarFiado(fiadoCreado.id)).toThrow(MENSAJE_CAJA_CERRADA_FIADO);
+
+		expect(tiendaMock.fiados).toHaveLength(1);
+		expect(tiendaMock.pagosFiados).toHaveLength(0);
+		expect(tiendaMock.productos.find((p) => p.id === 1)?.stock).toBe(stockPrevio);
+
+		// Otro día abierto no se bloquea por el cierre del 27.
+		mockRegistrarPagoFiado({
+			fiado_id: fiadoCreado.id,
+			monto: 1000,
+			fecha: '2026-11-28',
+			medio: 'mercado_pago'
+		});
+		expect(tiendaMock.pagosFiados[0].medio).toBe('mercado_pago');
+	});
+
+	it('rechaza un medio de pago de fiado inválido', () => {
+		const ana = persona('Ana');
+		const creado = mockCrearFiado(fiado({ persona_id: ana.id, importe: 10000 }));
+		expect(() =>
+			mockRegistrarPagoFiado({
+				fiado_id: creado.id,
+				monto: 1000,
+				fecha: '2026-11-28',
+				medio: 'tarjeta' as never
+			})
+		).toThrow(/efectivo o mercado_pago/);
 	});
 });

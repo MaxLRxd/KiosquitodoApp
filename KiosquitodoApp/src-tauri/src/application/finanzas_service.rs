@@ -36,6 +36,7 @@ impl<F: FinanzasRepo> FinanzasService<F> {
             ventas,
             devoluciones,
             egresos,
+            pagos_fiados,
             mp_acreditado,
             comisiones_mp,
         } = self.repo.resumen_datos(tipo, &inicio_txt, &fin_txt)?;
@@ -56,6 +57,7 @@ impl<F: FinanzasRepo> FinanzasService<F> {
             ventas,
             devoluciones,
             egresos,
+            pagos_fiados,
             mp_acreditado,
             comisiones_mp,
             inicial_automatico,
@@ -92,17 +94,19 @@ impl<F: FinanzasRepo> FinanzasService<F> {
         }
 
         let hasta = inicio - Duration::days(1);
-        let (ventas, devoluciones, egresos, mp_acreditado) = if desde <= hasta {
+        let (ventas, devoluciones, egresos, pagos_fiados, mp_acreditado) = if desde <= hasta {
             let desde_txt = desde.format("%Y-%m-%d").to_string();
             let hasta_txt = hasta.format("%Y-%m-%d").to_string();
             (
                 self.repo.ventas_periodo(&desde_txt, &hasta_txt)?,
                 self.repo.devoluciones_periodo(&desde_txt, &hasta_txt)?,
                 self.repo.egresos_periodo(&desde_txt, &hasta_txt)?,
+                self.repo.pagos_fiados_periodo(&desde_txt, &hasta_txt)?,
                 self.repo.mp_periodo(&desde_txt, &hasta_txt)?.0,
             )
         } else {
             (
+                TotalesMedio::default(),
                 TotalesMedio::default(),
                 TotalesMedio::default(),
                 TotalesMedio::default(),
@@ -115,8 +119,9 @@ impl<F: FinanzasRepo> FinanzasService<F> {
             inicio: inicio_txt,
             efectivo_inicial: base_efectivo + ventas.efectivo
                 - devoluciones.efectivo
-                - egresos.efectivo,
-            mp_inicial: base_mp + mp_acreditado - devoluciones.mp - egresos.mp,
+                - egresos.efectivo
+                + pagos_fiados.efectivo,
+            mp_inicial: base_mp + mp_acreditado - devoluciones.mp - egresos.mp + pagos_fiados.mp,
             efectivo_real: None,
             mp_real: None,
             notas: None,
@@ -752,5 +757,82 @@ mod tests {
         )
         .unwrap();
         conn.last_insert_rowid()
+    }
+
+    fn insertar_fiado_con_pagos(
+        db: &DbConn,
+        fecha_fiado: &str,
+        importe: i64,
+        pagos: &[(i64, &str, &str)],
+    ) {
+        let conn = db.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO productos (nombre, precio_venta, stock) VALUES ('Fiado', 1000, 100)",
+            [],
+        )
+        .unwrap();
+        let producto_id = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO personas (nombre, nombre_normalizado) VALUES ('Ana', 'ana')",
+            [],
+        )
+        .unwrap();
+        let persona_id = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO fiados \
+             (persona_id, persona, producto_id, producto_nombre, cantidad, importe, fecha) \
+             VALUES (?1, 'Ana', ?2, 'Fiado', 1, ?3, ?4)",
+            rusqlite::params![persona_id, producto_id, importe, fecha_fiado],
+        )
+        .unwrap();
+        let fiado_id = conn.last_insert_rowid();
+        for (monto, medio, fecha) in pagos {
+            conn.execute(
+                "INSERT INTO fiado_pagos (fiado_id, monto, fecha, medio) \
+                 VALUES (?1, ?2, ?3, ?4)",
+                rusqlite::params![fiado_id, monto, fecha, medio],
+            )
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn pagos_de_fiados_suman_al_calculado_y_al_saldo_heredado() {
+        let (svc, db) = servicio();
+        svc.guardar_saldo(SaldoPeriodo {
+            tipo: TipoPeriodo::Dia,
+            inicio: "2026-11-26".into(),
+            efectivo_inicial: 10_000,
+            mp_inicial: 5_000,
+            efectivo_real: None,
+            mp_real: None,
+            notas: None,
+        })
+        .unwrap();
+        insertar_fiado_con_pagos(
+            &db,
+            "2026-11-20",
+            10_000,
+            &[
+                (3_000, "efectivo", "2026-11-26"),
+                (2_000, "mercado_pago", "2026-11-27"),
+            ],
+        );
+
+        let resumen = svc.resumen(TipoPeriodo::Dia, "2026-11-27").unwrap();
+        assert_eq!(resumen.pagos_fiados_efectivo, 0);
+        assert_eq!(resumen.pagos_fiados_mp, 2_000);
+        // El pago en efectivo del 26 se suma al inicial heredado del 27.
+        assert_eq!(resumen.efectivo_inicial, 13_000);
+        assert_eq!(resumen.mp_inicial, 5_000);
+        assert_eq!(resumen.efectivo_calculado, 13_000);
+        assert_eq!(resumen.mp_calculado, 7_000);
+        assert_eq!(resumen.total_calculado, 20_000);
+        assert!(resumen.inicial_automatico);
+
+        let resumen_26 = svc.resumen(TipoPeriodo::Dia, "2026-11-26").unwrap();
+        assert_eq!(resumen_26.pagos_fiados_efectivo, 3_000);
+        assert_eq!(resumen_26.efectivo_calculado, 13_000);
+        assert!(!resumen_26.inicial_automatico);
     }
 }

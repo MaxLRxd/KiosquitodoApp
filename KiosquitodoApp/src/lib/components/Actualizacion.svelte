@@ -42,7 +42,7 @@
 
 			{#if actualizaciones.disponible.notas}
 				<div class="mt-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
-					<p class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Novedades</p>
+					<p class="text-[11px] font-bold uppercase tracking-wider text-slate-600">Novedades</p>
 					<p class="mt-1 whitespace-pre-line text-sm text-slate-700">
 						{actualizaciones.disponible.notas}
 					</p>
@@ -61,7 +61,7 @@
 							style="width: {porcentaje ?? 5}%"
 						></div>
 					</div>
-					<p class="mt-2 text-[11px] text-slate-500">
+					<p class="mt-2 text-[11px] text-slate-600">
 						La app se va a reiniciar cuando termine. No cierres la ventana.
 					</p>
 				</div>

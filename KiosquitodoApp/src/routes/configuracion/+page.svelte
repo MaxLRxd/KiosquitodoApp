@@ -1,17 +1,33 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import {
+		abrirCarpetaBackups,
 		eliminarPin,
 		eliminarTokenMp,
 		establecerPin,
+		exportarCierresCsv,
 		guardarConfiguracion,
 		guardarTokenMp,
+		listarCategorias,
+		listarPagosMp,
+		listarProductos,
+		listarVentasRango,
 		obtenerConfiguracion,
 		pinConfigurado,
 		seleccionarCarpetaBackups,
 		tokenMpConfigurado
 	} from '$lib/api';
 	import { appState, mensajeError, notificar } from '$lib/stores/app.svelte';
+	import { guardarCsv } from '$lib/utils/archivos';
+	import {
+		describirRango,
+		sufijoRango,
+		tablaPagosMp,
+		tablaProductos,
+		tablaVentas
+	} from '$lib/utils/exportaciones';
+	import { fechaLocalIso } from '$lib/utils/periodos';
+	import { crearPdfTabla, guardarPdf } from '$lib/utils/pdf';
 	import {
 		actualizaciones,
 		cargarEstadoActualizaciones,
@@ -31,6 +47,10 @@
 	let tokenMp = $state('');
 	let guardandoToken = $state(false);
 	let errorToken = $state<string | null>(null);
+	let abriendoCarpeta = $state(false);
+	let exportDesde = $state('');
+	let exportHasta = $state('');
+	let exportando = $state<'productos' | 'ventas' | 'pagos' | 'csv' | null>(null);
 
 	const porcentajeActualizacion = $derived(
 		actualizaciones.total && actualizaciones.total > 0
@@ -155,6 +175,141 @@
 		}
 	}
 
+	async function abrirCarpeta(): Promise<void> {
+		if (abriendoCarpeta) return;
+		abriendoCarpeta = true;
+		try {
+			await abrirCarpetaBackups();
+			notificar('Carpeta de copias abierta', 'success');
+		} catch (e) {
+			notificar(mensajeError(e), 'warn');
+		} finally {
+			abriendoCarpeta = false;
+		}
+	}
+
+	function validarRangoExportacion(): string | null {
+		const desde = exportDesde.trim();
+		const hasta = exportHasta.trim();
+		if (desde !== '' && hasta !== '' && desde > hasta) {
+			return 'La fecha desde no puede ser posterior a la fecha hasta';
+		}
+		return null;
+	}
+
+	async function exportarProductosPdf(): Promise<void> {
+		if (exportando) return;
+		exportando = 'productos';
+		try {
+			const [productos, categorias] = await Promise.all([
+				listarProductos('', null, 100000, 0),
+				listarCategorias()
+			]);
+			const tabla = tablaProductos(productos, categorias);
+			const bytes = await crearPdfTabla({
+				titulo: 'Productos',
+				subtitulo: `Catálogo completo · ${productos.length} producto(s)`,
+				...tabla
+			});
+			const nombre = `productos_${fechaLocalIso(new Date())}.pdf`;
+			if (await guardarPdf(bytes, nombre)) {
+				notificar('Productos exportados a PDF', 'success');
+			}
+		} catch (e) {
+			notificar(mensajeError(e), 'error', true);
+		} finally {
+			exportando = null;
+		}
+	}
+
+	async function exportarVentasPdf(): Promise<void> {
+		if (exportando) return;
+		const errorRango = validarRangoExportacion();
+		if (errorRango) {
+			notificar(errorRango, 'warn');
+			return;
+		}
+		exportando = 'ventas';
+		try {
+			const desde = exportDesde.trim();
+			const hasta = exportHasta.trim();
+			const [ventas, productos] = await Promise.all([
+				listarVentasRango(desde, hasta),
+				listarProductos('', null, 100000, 0)
+			]);
+			const tabla = tablaVentas(ventas, productos);
+			const bytes = await crearPdfTabla({
+				titulo: 'Ventas',
+				subtitulo: `${describirRango(desde, hasta, 'Todas las ventas')} · ${ventas.length} venta(s)`,
+				...tabla
+			});
+			const nombre = `ventas_${sufijoRango(desde, hasta)}.pdf`;
+			if (await guardarPdf(bytes, nombre)) {
+				notificar('Ventas exportadas a PDF', 'success');
+			}
+		} catch (e) {
+			notificar(mensajeError(e), 'error', true);
+		} finally {
+			exportando = null;
+		}
+	}
+
+	async function exportarTransferenciasPdf(): Promise<void> {
+		if (exportando) return;
+		const errorRango = validarRangoExportacion();
+		if (errorRango) {
+			notificar(errorRango, 'warn');
+			return;
+		}
+		exportando = 'pagos';
+		try {
+			const desde = exportDesde.trim();
+			const hasta = exportHasta.trim();
+			const pagos = await listarPagosMp(desde, hasta);
+			const tabla = tablaPagosMp(pagos);
+			const bytes = await crearPdfTabla({
+				titulo: 'Transferencias de Mercado Pago',
+				subtitulo: `${describirRango(
+					desde,
+					hasta,
+					'Todas las transferencias'
+				)} · ${pagos.length} transferencia(s)`,
+				...tabla
+			});
+			const nombre = `transferencias_mp_${sufijoRango(desde, hasta)}.pdf`;
+			if (await guardarPdf(bytes, nombre)) {
+				notificar('Transferencias de Mercado Pago exportadas a PDF', 'success');
+			}
+		} catch (e) {
+			notificar(mensajeError(e), 'error', true);
+		} finally {
+			exportando = null;
+		}
+	}
+
+	async function exportarCierresCsvConfiguracion(): Promise<void> {
+		if (exportando) return;
+		const errorRango = validarRangoExportacion();
+		if (errorRango) {
+			notificar(errorRango, 'warn');
+			return;
+		}
+		exportando = 'csv';
+		try {
+			const desde = exportDesde.trim();
+			const hasta = exportHasta.trim();
+			const csv = await exportarCierresCsv(desde, hasta);
+			const nombre = `cierres_${sufijoRango(desde, hasta)}.csv`;
+			if (await guardarCsv(csv, nombre)) {
+				notificar('Historial de cierres exportado a CSV', 'success');
+			}
+		} catch (e) {
+			notificar(mensajeError(e), 'error', true);
+		} finally {
+			exportando = null;
+		}
+	}
+
 	async function guardarToken(): Promise<void> {
 		if (guardandoToken || !tokenMp.trim()) return;
 		guardandoToken = true;
@@ -228,7 +383,7 @@
 						bind:value={configuracion.inactividad_minutos}
 						class="input"
 					/>
-					<span class="text-[11px] font-medium normal-case tracking-normal text-slate-400">
+					<span class="text-[11px] font-medium normal-case tracking-normal text-slate-600">
 						0 = no se bloquea solo. Si hay PIN, se pide igual al abrir.
 					</span>
 				</label>
@@ -246,18 +401,27 @@
 					class="flex flex-col justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/60 px-4 py-3 sm:col-span-2"
 				>
 					<div>
-						<p class="text-sm font-semibold text-slate-700">Respaldo de datos</p>
-						<p class="mt-1 text-[11px] text-slate-500">
+						<p class="text-sm font-semibold text-slate-700">Copia de seguridad</p>
+						<p class="mt-1 text-[11px] text-slate-600">
 							Carpeta elegida: {nombreCarpeta(configuracion.backup_dir)}
 						</p>
 					</div>
-					<button
-						onclick={() => void seleccionarCarpeta()}
-						disabled={guardando}
-						class="btn-secondary self-start"
-					>
-						Elegir carpeta…
-					</button>
+					<div class="flex flex-wrap gap-2 self-start">
+						<button
+							onclick={() => void seleccionarCarpeta()}
+							disabled={guardando}
+							class="btn-secondary"
+						>
+							Elegir carpeta…
+						</button>
+						<button
+							onclick={() => void abrirCarpeta()}
+							disabled={abriendoCarpeta}
+							class="btn-secondary"
+						>
+							{abriendoCarpeta ? 'Abriendo…' : 'Abrir carpeta'}
+						</button>
+					</div>
 				</div>
 			</div>
 
@@ -270,7 +434,7 @@
 				</button>
 			</div>
 		{:else}
-			<div class="mt-4 flex items-center gap-2 text-sm text-slate-500">
+			<div class="mt-4 flex items-center gap-2 text-sm text-slate-600">
 				<span class="h-2 w-2 animate-pulse-soft rounded-full bg-indigo-500"></span>
 				Cargando preferencias…
 			</div>
@@ -337,7 +501,7 @@
 			{/if}
 		</div>
 
-		<p class="mt-3 text-xs leading-relaxed text-slate-500">
+		<p class="mt-3 text-xs leading-relaxed text-slate-600">
 			El tiempo de inactividad se ajusta en Preferencias. Si lo ponés en 0, el PIN solo se pide al
 			abrir el kiosco.
 		</p>
@@ -407,7 +571,7 @@
 				</div>
 			{/if}
 		{:else}
-			<div class="mt-4 flex items-center gap-2 text-sm text-slate-500">
+			<div class="mt-4 flex items-center gap-2 text-sm text-slate-600">
 				<span class="h-2 w-2 animate-pulse-soft rounded-full bg-indigo-500"></span>
 				Cargando preferencias…
 			</div>
@@ -456,6 +620,67 @@
 					Quitar credencial
 				</button>
 			{/if}
+		</div>
+	</section>
+
+	<section class="card card-pad mt-5">
+		<div class="flex flex-wrap items-start justify-between gap-3">
+			<div>
+				<h2 class="section-title">Exportar datos</h2>
+				<p class="section-subtitle">
+					Generá reportes en PDF o el historial de cierres en CSV. El rango de fechas es opcional y
+					aplica a ventas, transferencias y cierres; productos se exporta completo.
+				</p>
+			</div>
+			<span class="badge-neutral">Reportes</span>
+		</div>
+
+		<div class="mt-4 grid gap-4 sm:grid-cols-2">
+			<label class="label">
+				Desde (opcional)
+				<input type="date" bind:value={exportDesde} class="input" />
+			</label>
+			<label class="label">
+				Hasta (opcional)
+				<input type="date" bind:value={exportHasta} class="input" />
+			</label>
+		</div>
+		<p class="mt-2 text-xs text-slate-600">
+			Dejá ambos vacíos para incluir todo el historial. Para una sola fecha, cargala en Desde y en
+			Hasta.
+		</p>
+
+		<div class="mt-5 flex flex-wrap items-center gap-3 border-t border-slate-100 pt-4">
+			<button
+				onclick={() => void exportarProductosPdf()}
+				disabled={exportando !== null}
+				class="btn-primary"
+			>
+				{exportando === 'productos' ? 'Generando…' : 'Exportar productos (PDF)'}
+			</button>
+			<button
+				onclick={() => void exportarVentasPdf()}
+				disabled={exportando !== null}
+				class="btn-secondary"
+			>
+				{exportando === 'ventas' ? 'Generando…' : 'Exportar ventas (PDF)'}
+			</button>
+			<button
+				onclick={() => void exportarTransferenciasPdf()}
+				disabled={exportando !== null}
+				class="btn-secondary"
+			>
+				{exportando === 'pagos'
+					? 'Generando…'
+					: 'Exportar transferencias de Mercado Pago (PDF)'}
+			</button>
+			<button
+				onclick={() => void exportarCierresCsvConfiguracion()}
+				disabled={exportando !== null}
+				class="btn-secondary"
+			>
+				{exportando === 'csv' ? 'Generando…' : 'Exportar cierres (CSV)'}
+			</button>
 		</div>
 	</section>
 </div>

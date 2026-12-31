@@ -44,7 +44,7 @@
 			K
 		</div>
 		<h2 class="modal-title mt-4">Kiosco bloqueado</h2>
-		<p class="mt-1 text-sm text-slate-500">
+		<p class="mt-1 text-sm text-slate-600">
 			Ingresá el PIN de 4 a 6 dígitos para volver a operar.
 		</p>
 

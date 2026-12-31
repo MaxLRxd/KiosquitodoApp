@@ -17,6 +17,9 @@ pub struct PagoMp {
     pub id: i64,
     /// ID único del pago en MP (clave de idempotencia, R5).
     pub mp_id: String,
+    /// Estado del pago en MP (`approved`, `refunded`, `charged_back`, ...).
+    #[serde(default = "estado_por_defecto")]
+    pub estado: String,
     /// Timestamp de aprobación **normalizado a UTC** (`YYYY-MM-DDTHH:MM:SSZ`,
     /// opcional si la API no lo manda).
     ///
@@ -33,6 +36,10 @@ pub struct PagoMp {
     /// Venta vinculada (null durante la importación inicial).
     pub venta_id: Option<i64>,
     pub conciliado: bool,
+}
+
+fn estado_por_defecto() -> String {
+    "approved".to_string()
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -130,6 +137,7 @@ pub fn desde_api(pago: MpPagoApi) -> Option<PagoMp> {
     Some(PagoMp {
         id: 0,
         mp_id: pago.id.to_string(),
+        estado: "approved".to_string(),
         fecha_aprobacion: pago.date_approved.as_deref().map(normalizar_fecha_utc),
         monto: a_centavos(pago.transaction_amount),
         monto_neto: Some(monto_neto_desde_api(&pago)),

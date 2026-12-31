@@ -33,7 +33,8 @@
 	let modalProducto = $state(false);
 	let editandoId = $state<number | null>(null);
 	let fNombre = $state('');
-	let fBarcode = $state('');
+	let fBarcodes = $state<string[]>([]);
+	let fNuevoBarcode = $state('');
 	let fPrecioVenta = $state('');
 	let fPrecioCosto = $state('');
 	let fStock = $state('0');
@@ -99,10 +100,16 @@
 		reposiciones = await listarReposiciones(100);
 	}
 
+	function barcodesProducto(p: Producto): string[] {
+		if (Array.isArray(p.barcodes)) return p.barcodes;
+		return p.barcode ? [p.barcode] : [];
+	}
+
 	function abrirNuevo(): void {
 		editandoId = null;
 		fNombre = '';
-		fBarcode = '';
+		fBarcodes = [];
+		fNuevoBarcode = '';
 		fPrecioVenta = '';
 		fPrecioCosto = '';
 		fStock = '0';
@@ -115,7 +122,8 @@
 	function abrirEditar(p: Producto): void {
 		editandoId = p.id;
 		fNombre = p.nombre;
-		fBarcode = p.barcode ?? '';
+		fBarcodes = [...barcodesProducto(p)];
+		fNuevoBarcode = '';
 		fPrecioVenta = aPesos(p.precio_venta);
 		fPrecioCosto = p.precio_costo !== null ? aPesos(p.precio_costo) : '';
 		fStock = String(p.stock);
@@ -125,16 +133,34 @@
 		modalProducto = true;
 	}
 
+	function agregarBarcode(): boolean {
+		const codigo = fNuevoBarcode.trim();
+		if (codigo === '') return false;
+		if (!esCodigoBarras(codigo)) {
+			notificar('El código de barras debe tener 8, 12 o 13 dígitos', 'warn', true);
+			return false;
+		}
+		if (fBarcodes.includes(codigo)) {
+			notificar('Ese código de barras ya está en la lista', 'warn', true);
+			return false;
+		}
+		fBarcodes = [...fBarcodes, codigo];
+		fNuevoBarcode = '';
+		return true;
+	}
+
+	function quitarBarcode(codigo: string): void {
+		fBarcodes = fBarcodes.filter((b) => b !== codigo);
+	}
+
 	async function guardarProducto(): Promise<void> {
 		if (guardando) return;
 		if (fNombre.trim() === '') {
 			notificar('El nombre del producto no puede estar vacío', 'warn', true);
 			return;
 		}
-		if (!esCodigoBarras(fBarcode)) {
-			notificar('El código de barras debe tener 8, 12 o 13 dígitos', 'warn', true);
-			return;
-		}
+		if (fNuevoBarcode.trim() !== '' && !agregarBarcode()) return;
+		const barcodes = fBarcodes.map((b) => b.trim()).filter((b) => b !== '');
 		const precioVenta = centavosDesdePesos(fPrecioVenta);
 		if (precioVenta <= 0) {
 			notificar('El precio de venta debe ser mayor a cero', 'warn', true);
@@ -151,7 +177,7 @@
 			if (editandoId === null) {
 				await crearProducto({
 					nombre: fNombre.trim(),
-					barcode: fBarcode.trim(),
+					barcodes,
 					precio_venta: precioVenta,
 					precio_costo: precioCosto,
 					stock_inicial: Number(fStock) || 0,
@@ -165,7 +191,8 @@
 				await actualizarProducto({
 					...actual,
 					nombre: fNombre.trim(),
-					barcode: fBarcode.trim(),
+					barcode: barcodes[0] ?? null,
+					barcodes,
 					precio_venta: precioVenta,
 					precio_costo: precioCosto,
 					stock_minimo: Number(fStockMinimo) || 0,
@@ -424,7 +451,7 @@
 	<div class="card mt-5 flex flex-wrap items-center gap-3 p-3.5">
 		<div class="relative min-w-64 flex-1">
 			<svg
-				class="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+				class="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-600"
 				fill="none"
 				viewBox="0 0 24 24"
 				stroke-width="1.8"
@@ -468,11 +495,11 @@
 				<tbody>
 					{#if cargando}
 						<tr>
-							<td colspan="8" class="py-12 text-center text-slate-400">Cargando…</td>
+							<td colspan="8" class="py-12 text-center text-slate-600">Cargando…</td>
 						</tr>
 					{:else if paginados.length === 0}
 						<tr>
-							<td colspan="8" class="py-12 text-center text-slate-400">
+							<td colspan="8" class="py-12 text-center text-slate-600">
 								No hay productos con ese filtro.
 							</td>
 						</tr>
@@ -489,7 +516,15 @@
 										{/if}
 									</div>
 								</td>
-								<td class="font-mono text-xs text-slate-500">{p.barcode ?? '—'}</td>
+								<td class="font-mono text-xs text-slate-600">
+									{#if barcodesProducto(p).length > 0}
+										{#each barcodesProducto(p) as codigo (codigo)}
+											<div>{codigo}</div>
+										{/each}
+									{:else}
+										—
+									{/if}
+								</td>
 								<td class="text-slate-600">{nombreCategoria(p.categoria_id)}</td>
 								<td class="text-right font-medium tabular-nums">
 									{formatearPesos(p.precio_venta)}
@@ -498,7 +533,7 @@
 									{p.precio_costo !== null ? formatearPesos(p.precio_costo) : '—'}
 								</td>
 								<td class="text-right font-bold tabular-nums text-slate-900">{p.stock}</td>
-								<td class="text-right tabular-nums text-slate-500">{p.stock_minimo}</td>
+								<td class="text-right tabular-nums text-slate-600">{p.stock_minimo}</td>
 								<td>
 									<div class="flex gap-1.5">
 										<button onclick={() => abrirEditar(p)} class="btn-secondary btn-sm">
@@ -536,7 +571,7 @@
 			>
 				‹ Anterior
 			</button>
-			<span class="px-2 text-xs font-semibold text-slate-500">
+			<span class="px-2 text-xs font-semibold text-slate-600">
 				Página {pagina} de {paginas}
 			</span>
 			<button
@@ -558,10 +593,15 @@
 			class="absolute inset-0"
 			onclick={() => (modalProducto = false)}
 		></button>
-		<div class="modal-panel max-w-md">
+		<div
+			class="modal-panel max-w-md"
+			role="dialog"
+			aria-modal="true"
+			aria-labelledby="modal-producto-titulo"
+		>
 			<div class="mb-5">
 				<p class="eyebrow">Inventario</p>
-				<h2 class="modal-title mt-1">
+				<h2 id="modal-producto-titulo" class="modal-title mt-1">
 					{editandoId === null ? 'Nuevo producto' : 'Editar producto'}
 				</h2>
 			</div>
@@ -576,18 +616,59 @@
 					Nombre *
 					<input bind:value={fNombre} type="text" class="input" />
 				</label>
-				<label class="label">
-					Código de barras (8, 12 o 13 dígitos) *
-					<input
-						bind:value={fBarcode}
-						type="text"
-						inputmode="numeric"
-						class="input"
-						onkeydown={(e) => {
-							if (e.key === 'Enter') e.preventDefault();
-						}}
-					/>
-				</label>
+				<div>
+					<p class="label">Códigos de barras (opcional)</p>
+					<p class="mt-0.5 text-xs leading-relaxed text-slate-600">
+						EAN-8, UPC-A o EAN-13 (8, 12 o 13 dígitos). Podés agregar varios: cualquiera de
+						ellos sirve para escanear el producto.
+					</p>
+					<div class="mt-2 flex gap-2">
+						<input
+							bind:value={fNuevoBarcode}
+							type="text"
+							inputmode="numeric"
+							placeholder="Ej.: 7790001234567"
+							aria-label="Código de barras"
+							class="input flex-1"
+							onkeydown={(e) => {
+								if (e.key === 'Enter') {
+									e.preventDefault();
+									agregarBarcode();
+								}
+							}}
+						/>
+						<button
+							type="button"
+							onclick={() => agregarBarcode()}
+							class="btn-secondary shrink-0"
+							disabled={fNuevoBarcode.trim() === ''}
+						>
+							+ Agregar
+						</button>
+					</div>
+					{#if fBarcodes.length > 0}
+						<ul class="mt-2 space-y-1.5">
+							{#each fBarcodes as codigo (codigo)}
+								<li
+									class="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm"
+								>
+									<span class="font-mono text-slate-800">{codigo}</span>
+									<button
+										type="button"
+										onclick={() => quitarBarcode(codigo)}
+										class="text-xs font-semibold text-rose-600 transition hover:text-rose-700 hover:underline"
+									>
+										Quitar
+									</button>
+								</li>
+							{/each}
+						</ul>
+					{:else}
+						<p class="mt-2 text-xs text-slate-600">
+							Sin códigos cargados. El producto se puede buscar por nombre.
+						</p>
+					{/if}
+				</div>
 				<div class="grid grid-cols-2 gap-3">
 					<label class="label">
 						Precio de venta ($) *
@@ -611,7 +692,7 @@
 					</label>
 				</div>
 				{#if editandoId !== null}
-					<p class="rounded-xl bg-slate-50 px-3.5 py-2.5 text-xs leading-relaxed text-slate-500">
+					<p class="rounded-xl bg-slate-50 px-3.5 py-2.5 text-xs leading-relaxed text-slate-600">
 						El stock se modifica con la acción «Stock».
 					</p>
 				{/if}
@@ -627,7 +708,7 @@
 
 				{#if mostrarNuevaCategoria}
 					<div class="rounded-xl border border-slate-200 bg-slate-50/60 p-3">
-						<p class="text-xs font-bold uppercase tracking-wide text-slate-500">
+						<p class="text-xs font-bold uppercase tracking-wide text-slate-600">
 							Nueva categoría
 						</p>
 						<div class="mt-2 flex gap-2">
@@ -688,7 +769,7 @@
 				<p class="eyebrow">Stock</p>
 				<h2 id="titulo-ajuste-stock" class="modal-title mt-1">Ajustar stock</h2>
 				{#if stockProducto}
-					<p class="mt-1 text-sm text-slate-500">
+					<p class="mt-1 text-sm text-slate-600">
 						{stockProducto.nombre} · actual:
 						<span class="font-bold text-slate-800">{stockProducto.stock}</span>
 					</p>
@@ -718,7 +799,7 @@
 						}}
 					/>
 				</label>
-				<p class="text-xs text-slate-500">
+				<p class="text-xs text-slate-600">
 					Escaneá otro código para cambiar de producto.
 				</p>
 				<label class="label">
@@ -777,7 +858,7 @@
 				<p class="eyebrow">Compra de mercadería</p>
 				<h2 id="titulo-reposicion-stock" class="modal-title mt-1">Reponer stock</h2>
 				{#if reposicionProducto}
-					<p class="mt-1 text-sm text-slate-500">
+					<p class="mt-1 text-sm text-slate-600">
 						{reposicionProducto.nombre} · actual:
 						<span class="font-bold text-slate-800">{reposicionProducto.stock}</span>
 					</p>
@@ -807,7 +888,7 @@
 						}}
 					/>
 				</label>
-				<p class="text-xs text-slate-500">
+				<p class="text-xs text-slate-600">
 					Escaneá otro código para cambiar de producto.
 				</p>
 				<div class="grid grid-cols-2 gap-3">
@@ -854,7 +935,7 @@
 					/>
 					<span>Confirmo que esta reposición no genera egreso (costo 0).</span>
 				</label>
-				<p class="text-xs leading-relaxed text-slate-500">
+				<p class="text-xs leading-relaxed text-slate-600">
 					Si cargás costo, se registra un egreso automático en Finanzas vinculado a este
 					movimiento de stock.
 				</p>
@@ -888,12 +969,12 @@
 			<div class="mb-4">
 				<p class="eyebrow">Inventario</p>
 				<h2 id="titulo-reposiciones" class="modal-title mt-1">Reposiciones recientes</h2>
-				<p class="mt-1 text-sm text-slate-500">
+				<p class="mt-1 text-sm text-slate-600">
 					Podés revertir una reposición activa: se descuenta el stock y se elimina su egreso automático.
 				</p>
 			</div>
 			{#if reposiciones.length === 0}
-				<p class="py-8 text-center text-sm text-slate-400">No hay reposiciones activas.</p>
+				<p class="py-8 text-center text-sm text-slate-600">No hay reposiciones activas.</p>
 			{:else}
 				<div class="max-h-96 overflow-auto">
 					<table class="table">
@@ -909,7 +990,7 @@
 						<tbody>
 							{#each reposiciones as r (r.movimiento_stock_id)}
 								<tr>
-									<td class="whitespace-nowrap text-xs text-slate-500">{r.fecha}</td>
+									<td class="whitespace-nowrap text-xs text-slate-600">{r.fecha}</td>
 									<td class="font-semibold text-slate-800">{r.producto_nombre}</td>
 									<td class="text-right tabular-nums">{r.cantidad}</td>
 									<td class="text-xs text-slate-600">

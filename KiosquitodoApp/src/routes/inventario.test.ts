@@ -101,12 +101,13 @@ describe('Inventario · escáner de stock', () => {
 		);
 	});
 
-	it('conserva el código escaneado en el campo de código de barras del producto', async () => {
+	it('al escanear en el campo de códigos de barras agrega el código a la lista', async () => {
 		render(Page);
 		await screen.findByText('Coca-Cola 500ml');
 		await fireEvent.click(screen.getByRole('button', { name: '+ Nuevo producto' }));
 
-		const campo = screen.getByLabelText(/Código de barras/) as HTMLInputElement;
+		const dialogo = screen.getByRole('dialog', { name: 'Nuevo producto' });
+		const campo = within(dialogo).getByLabelText(/Código de barras/) as HTMLInputElement;
 		campo.focus();
 		for (const caracter of '7790000000016') {
 			campo.dispatchEvent(
@@ -117,9 +118,27 @@ describe('Inventario · escáner de stock', () => {
 		}
 		await fireEvent.keyDown(campo, { key: 'Enter', cancelable: true });
 
-		expect(campo).toHaveValue('7790000000016');
-		expect(screen.getByRole('heading', { name: 'Nuevo producto' })).toBeInTheDocument();
+		expect(campo).toHaveValue('');
+		expect(within(dialogo).getByText('7790000000016')).toBeInTheDocument();
+		expect(dialogo).toBeInTheDocument();
 		expect(screen.queryByRole('heading', { name: 'Ajustar stock' })).not.toBeInTheDocument();
+	});
+
+	it('permite agregar varios códigos y quitar uno antes de guardar', async () => {
+		render(Page);
+		await screen.findByText('Coca-Cola 500ml');
+		await fireEvent.click(screen.getByRole('button', { name: '+ Nuevo producto' }));
+
+		const dialogo = screen.getByRole('dialog', { name: 'Nuevo producto' });
+		const campo = within(dialogo).getByLabelText(/Código de barras/) as HTMLInputElement;
+		for (const codigo of ['11111111', '22222222']) {
+			await fireEvent.input(campo, { target: { value: codigo } });
+			await fireEvent.click(within(dialogo).getByRole('button', { name: '+ Agregar' }));
+			expect(within(dialogo).getByText(codigo)).toBeInTheDocument();
+		}
+		await fireEvent.click(within(dialogo).getAllByRole('button', { name: 'Quitar' })[0]);
+		expect(within(dialogo).queryByText('11111111')).not.toBeInTheDocument();
+		expect(within(dialogo).getByText('22222222')).toBeInTheDocument();
 	});
 
 	it('rechaza un costo unitario inválido en la reposición', async () => {

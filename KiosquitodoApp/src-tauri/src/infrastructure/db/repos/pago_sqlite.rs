@@ -8,18 +8,19 @@ use crate::ports::pago_repo::PagoRepo;
 use rusqlite::{params, OptionalExtension, Row};
 
 const COLUMNAS_PAGO: &str =
-    "id, mp_id, fecha_aprobacion, monto_bruto, monto_neto, descripcion, venta_id, conciliado";
+    "id, mp_id, estado, fecha_aprobacion, monto_bruto, monto_neto, descripcion, venta_id, conciliado";
 
 fn fila_a_pago(row: &Row) -> rusqlite::Result<PagoMp> {
     Ok(PagoMp {
         id: row.get(0)?,
         mp_id: row.get(1)?,
-        fecha_aprobacion: row.get(2)?,
-        monto: row.get(3)?,
-        monto_neto: row.get(4)?,
-        descripcion: row.get(5)?,
-        venta_id: row.get(6)?,
-        conciliado: row.get::<_, i64>(7)? != 0,
+        estado: row.get(2)?,
+        fecha_aprobacion: row.get(3)?,
+        monto: row.get(4)?,
+        monto_neto: row.get(5)?,
+        descripcion: row.get(6)?,
+        venta_id: row.get(7)?,
+        conciliado: row.get::<_, i64>(8)? != 0,
     })
 }
 
@@ -198,6 +199,7 @@ mod tests {
         PagoMp {
             id: 0,
             mp_id: mp_id.to_string(),
+            estado: "approved".to_string(),
             fecha_aprobacion: Some("2026-09-07T10:30:00".to_string()),
             monto,
             descripcion: Some("Test".to_string()),
@@ -251,6 +253,7 @@ mod tests {
             .upsert_pago(&PagoMp {
                 id: 0,
                 mp_id: "100".to_string(),
+                estado: "approved".to_string(),
                 fecha_aprobacion: Some("2026-09-07T10:00:00".to_string()),
                 monto: 500,
                 descripcion: None,
@@ -263,6 +266,7 @@ mod tests {
             .upsert_pago(&PagoMp {
                 id: 0,
                 mp_id: "101".to_string(),
+                estado: "approved".to_string(),
                 fecha_aprobacion: Some("2026-09-08T10:00:00".to_string()),
                 monto: 800,
                 descripcion: None,
@@ -297,7 +301,7 @@ mod tests {
         productos
             .crear_producto(&NuevoProducto {
                 nombre: "Test".to_string(),
-                barcode: Some(barcode.to_string()),
+                barcodes: vec![barcode.to_string()],
                 precio_venta: 1500,
                 precio_costo: None,
                 stock_inicial: 100,
@@ -334,6 +338,7 @@ mod tests {
             .upsert_pago(&PagoMp {
                 id: 0,
                 mp_id: "match_01".to_string(),
+                estado: "approved".to_string(),
                 fecha_aprobacion: Some(venta.hora.clone()),
                 monto: 1500,
                 descripcion: None,
@@ -362,6 +367,7 @@ mod tests {
             .upsert_pago(&PagoMp {
                 id: 0,
                 mp_id: "distant_01".to_string(),
+                estado: "approved".to_string(),
                 fecha_aprobacion: Some(venta.hora.clone()),
                 monto: 500,
                 descripcion: None,
@@ -389,6 +395,7 @@ mod tests {
                 .upsert_pago(&PagoMp {
                     id: 0,
                     mp_id: mp_id.to_string(),
+                    estado: "approved".to_string(),
                     fecha_aprobacion: Some(venta.hora.clone()),
                     monto: 1500,
                     descripcion: None,

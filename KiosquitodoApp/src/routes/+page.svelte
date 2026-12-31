@@ -151,7 +151,9 @@
 				encontrados = todos.filter(
 					(producto) =>
 						coincideBusqueda(producto.nombre, valor) ||
-						(producto.barcode ?? '').includes(valor)
+						(producto.barcodes ?? (producto.barcode ? [producto.barcode] : [])).some((codigo) =>
+							codigo.includes(valor)
+						)
 				);
 			}
 			resultados = encontrados;
@@ -368,7 +370,7 @@
 		>
 			<span class="min-w-0">
 				<span class="block truncate font-semibold text-slate-800">{producto.nombre}</span>
-				<span class="mt-0.5 block text-xs text-slate-500">
+				<span class="mt-0.5 block text-xs text-slate-600">
 					Stock disponible: {stockDisponible(producto)}
 				</span>
 			</span>
@@ -377,7 +379,7 @@
 					{formatearPesos(producto.precio_venta)}
 				</span>
 				<span
-					class="grid h-8 w-8 place-items-center rounded-lg bg-slate-100 text-slate-500 transition group-hover:bg-indigo-600 group-hover:text-white"
+					class="grid h-8 w-8 place-items-center rounded-lg bg-slate-100 text-slate-600 transition group-hover:bg-indigo-600 group-hover:text-white"
 				>
 					+
 				</span>
@@ -395,7 +397,7 @@
 
 			<div class="relative mt-4">
 				<svg
-					class="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+					class="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-600"
 					fill="none"
 					viewBox="0 0 24 24"
 					stroke-width="1.8"
@@ -425,12 +427,12 @@
 		<div class="min-h-0 flex-1 overflow-auto p-4 sm:p-5">
 			{#if hayBusqueda}
 				{#if buscando}
-					<div class="flex items-center gap-2 text-sm text-slate-500">
+					<div class="flex items-center gap-2 text-sm text-slate-600">
 						<span class="h-2 w-2 animate-pulse-soft rounded-full bg-indigo-500"></span>
 						Buscando productos…
 					</div>
 				{:else if resultados.length > 0}
-					<p class="mb-3 text-xs font-bold uppercase tracking-wider text-slate-400">
+					<p class="mb-3 text-xs font-bold uppercase tracking-wider text-slate-600">
 						{resultados.length} resultado(s)
 					</p>
 					<ul class="space-y-2">
@@ -440,7 +442,7 @@
 					</ul>
 				{:else if sinResultados}
 					<div class="empty-state h-full">
-						<div class="grid h-12 w-12 place-items-center rounded-2xl bg-slate-100 text-slate-400">
+						<div class="grid h-12 w-12 place-items-center rounded-2xl bg-slate-100 text-slate-600">
 							<svg
 								class="h-6 w-6"
 								fill="none"
@@ -456,7 +458,7 @@
 							</svg>
 						</div>
 						<p class="mt-3 text-sm font-semibold text-slate-700">Sin resultados</p>
-						<p class="mt-1 max-w-xs text-xs leading-relaxed text-slate-500">
+						<p class="mt-1 max-w-xs text-xs leading-relaxed text-slate-600">
 							No encontramos productos para «{busqueda.trim()}». Probá con otro nombre o
 							escaneá el código de barras.
 						</p>
@@ -464,7 +466,7 @@
 				{/if}
 			{:else}
 				<div class="mb-3 flex items-center justify-between gap-3">
-					<p class="text-xs font-bold uppercase tracking-wider text-slate-400">
+					<p class="text-xs font-bold uppercase tracking-wider text-slate-600">
 						Catálogo · {catalogo.length} con stock
 					</p>
 					{#if catalogo.length > CATALOGO_INICIAL}
@@ -474,13 +476,13 @@
 					{/if}
 				</div>
 				{#if cargandoCatalogo}
-					<div class="flex items-center gap-2 text-sm text-slate-500">
+					<div class="flex items-center gap-2 text-sm text-slate-600">
 						<span class="h-2 w-2 animate-pulse-soft rounded-full bg-indigo-500"></span>
 						Cargando catálogo…
 					</div>
 				{:else if catalogoVisible.length === 0}
 					<div class="empty-state h-full">
-						<div class="grid h-12 w-12 place-items-center rounded-2xl bg-slate-100 text-slate-400">
+						<div class="grid h-12 w-12 place-items-center rounded-2xl bg-slate-100 text-slate-600">
 							<svg
 								class="h-6 w-6"
 								fill="none"
@@ -497,7 +499,7 @@
 							</svg>
 						</div>
 						<p class="mt-3 text-sm font-semibold text-slate-700">Sin productos con stock</p>
-						<p class="mt-1 max-w-xs text-xs leading-relaxed text-slate-500">
+						<p class="mt-1 max-w-xs text-xs leading-relaxed text-slate-600">
 							Reponé stock desde Inventario o escaneá un producto para agregarlo al ticket.
 						</p>
 					</div>
@@ -524,7 +526,7 @@
 		<div class="min-h-0 flex-1 overflow-auto p-4 sm:p-5">
 			{#if carrito.items.length === 0}
 				<div class="empty-state h-full">
-					<div class="grid h-12 w-12 place-items-center rounded-2xl bg-slate-100 text-slate-400">
+					<div class="grid h-12 w-12 place-items-center rounded-2xl bg-slate-100 text-slate-600">
 						<svg
 							class="h-6 w-6"
 							fill="none"
@@ -541,7 +543,7 @@
 						</svg>
 					</div>
 					<p class="mt-3 text-sm font-semibold text-slate-700">Todavía no hay ítems</p>
-					<p class="mt-1 text-xs text-slate-500">Los productos que agregues se listan acá.</p>
+					<p class="mt-1 text-xs text-slate-600">Los productos que agregues se listan acá.</p>
 				</div>
 			{:else}
 				<ul class="space-y-2">
@@ -551,7 +553,7 @@
 						>
 							<div class="min-w-0">
 								<p class="truncate font-semibold text-slate-800">{item.producto.nombre}</p>
-								<p class="mt-0.5 text-xs text-slate-500">
+								<p class="mt-0.5 text-xs text-slate-600">
 									{formatearPesos(item.producto.precio_venta)} c/u · subtotal
 									<span class="font-semibold text-slate-700">
 										{formatearPesos(item.producto.precio_venta * item.cantidad)}
@@ -588,7 +590,7 @@
 								</button>
 								<button
 									onclick={() => carrito.quitar(item.producto.id)}
-									class="ml-1 grid h-8 w-8 place-items-center rounded-lg text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
+									class="ml-1 grid h-8 w-8 place-items-center rounded-lg text-slate-600 transition hover:bg-rose-50 hover:text-rose-600"
 									aria-label="Quitar ítem"
 								>
 									✕
@@ -603,8 +605,8 @@
 		<div class="space-y-4 border-t border-slate-100 bg-slate-50/70 p-5 sm:p-6">
 			<div class="flex items-end justify-between">
 				<div>
-					<p class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Total</p>
-					<p class="mt-0.5 text-xs text-slate-400">
+					<p class="text-[11px] font-bold uppercase tracking-wider text-slate-600">Total</p>
+					<p class="mt-0.5 text-xs text-slate-600">
 						{carrito.cantidadItems} ítem(s) en el ticket
 					</p>
 				</div>
@@ -653,7 +655,7 @@
 						placeholder="Buscar o crear una persona…"
 					/>
 				</div>
-				<p class="text-[11px] leading-relaxed text-slate-500">
+				<p class="text-[11px] leading-relaxed text-slate-600">
 					{#if carrito.items.length === 1}
 						Se registrará un fiado con el producto, la cantidad y el importe del carrito, con
 						fecha {fechaLocalIso(new Date())}.

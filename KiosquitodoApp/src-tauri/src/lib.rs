@@ -7,7 +7,7 @@ pub mod ports;
 
 use application::config_service::ConfigService;
 use infrastructure::api::{
-    caja_cmd, config_cmd, fiados_cmd, finanzas_cmd, producto_cmd, updater_cmd, venta_cmd,
+    caja_cmd, config_cmd, fiados_cmd, finanzas_cmd, pago_cmd, producto_cmd, updater_cmd, venta_cmd,
 };
 use infrastructure::db::repos::ConfigSqlite;
 use infrastructure::db::DbConn;
@@ -76,6 +76,8 @@ pub fn run() {
             venta_cmd::registrar_venta,
             venta_cmd::obtener_venta,
             venta_cmd::listar_ventas_dia,
+            venta_cmd::listar_ventas_rango,
+            pago_cmd::listar_pagos_mp,
             venta_cmd::registrar_devolucion,
             venta_cmd::listar_devoluciones,
             caja_cmd::resumen_diario,
@@ -95,6 +97,7 @@ pub fn run() {
             config_cmd::guardar_token_mp,
             config_cmd::eliminar_token_mp,
             config_cmd::seleccionar_carpeta_backups,
+            config_cmd::abrir_carpeta_backups,
             config_cmd::autostart_estado,
             config_cmd::habilitar_autostart,
             config_cmd::deshabilitar_autostart,

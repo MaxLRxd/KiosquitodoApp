@@ -252,7 +252,7 @@
 					<div class="text-sm">
 						<p class="font-bold text-slate-800">
 							Venta #<span class="tabular-nums">{ventaBusqueda.id}</span>
-							<span class="ml-2 font-normal text-slate-500">
+							<span class="ml-2 font-normal text-slate-600">
 								{horaLegible(ventaBusqueda.hora)} · {ventaBusqueda.items.reduce(
 									(acc, it) => acc + it.cantidad,
 									0
@@ -295,21 +295,21 @@
 				<h2 class="section-title">Ventas del día</h2>
 				<p class="section-subtitle">Elegí la venta a devolver desde el listado.</p>
 			</div>
-			<label class="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-slate-500">
+			<label class="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-slate-600">
 				Fecha
 				<input type="date" bind:value={fecha} class="input-compact" />
 			</label>
 		</div>
 
 		{#if cargandoVentas}
-			<div class="card mt-4 flex items-center gap-2 p-5 text-sm text-slate-500">
+			<div class="card mt-4 flex items-center gap-2 p-5 text-sm text-slate-600">
 				<span class="h-2 w-2 animate-pulse-soft rounded-full bg-indigo-500"></span>
 				Cargando ventas…
 			</div>
 		{:else if ventas.length === 0}
 			<div class="empty-state mt-4">
 				<p class="text-sm font-semibold text-slate-700">No hay ventas en la fecha seleccionada</p>
-				<p class="mt-1 text-xs text-slate-500">Probá con otra fecha del calendario.</p>
+				<p class="mt-1 text-xs text-slate-600">Probá con otra fecha del calendario.</p>
 			</div>
 		{:else}
 			<div class="mt-4 space-y-2.5">
@@ -318,7 +318,7 @@
 						<div class="text-sm">
 							<p class="font-bold text-slate-800">
 								Venta #<span class="tabular-nums">{v.id}</span>
-								<span class="ml-2 font-normal text-slate-500">{horaLegible(v.hora)}</span>
+								<span class="ml-2 font-normal text-slate-600">{horaLegible(v.hora)}</span>
 							</p>
 							<ul class="mt-1 space-y-0.5 text-slate-600">
 								{#each v.items as it}
@@ -361,7 +361,7 @@
 		{#if devoluciones.length === 0}
 			<div class="empty-state mt-4">
 				<p class="text-sm font-semibold text-slate-700">Todavía no hay devoluciones</p>
-				<p class="mt-1 text-xs text-slate-500">
+				<p class="mt-1 text-xs text-slate-600">
 					Cuando confirmes una devolución, aparecerá en este historial.
 				</p>
 			</div>
@@ -418,7 +418,7 @@
 				<h3 class="modal-title mt-1">
 					Devolver venta #<span class="tabular-nums">{ventaSel.id}</span>
 				</h3>
-				<p class="mt-1 text-xs leading-relaxed text-slate-500">
+				<p class="mt-1 text-xs leading-relaxed text-slate-600">
 					Marcá la cantidad a devolver de cada ítem (0 = no devolver). El tope es lo vendido
 					menos lo ya devuelto; no aplica reverso automático de Mercado Pago.
 				</p>
@@ -429,14 +429,14 @@
 					<div class="flex items-center justify-between gap-3 rounded-xl border border-slate-200 px-3.5 py-2.5">
 						<div class="text-sm">
 							<p class="font-semibold text-slate-800">{nombreProducto(it.producto_id)}</p>
-							<p class="text-xs text-slate-500">
+							<p class="text-xs text-slate-600">
 								{formatearPesos(it.precio_unitario)} · vendidos: {it.cantidad} · ya devueltos: {yaDevuelta(
 									ventaSel.id,
 									it.producto_id
 								)} · disponibles: {disponibleDevolver(ventaSel, it.producto_id)}
 							</p>
 						</div>
-						<label class="flex items-center gap-2 text-xs font-semibold text-slate-500">
+						<label class="flex items-center gap-2 text-xs font-semibold text-slate-600">
 							Devolver
 							<input
 								type="number"

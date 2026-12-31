@@ -42,17 +42,17 @@
 			<div class="rounded-xl border border-slate-200 bg-slate-50/60 px-4 py-3">
 				<p class="stat-label">Paso 1</p>
 				<p class="mt-1 text-sm font-semibold text-slate-800">Sincronizar pagos</p>
-				<p class="mt-1 text-xs text-slate-500">Traer los pagos acreditados del período.</p>
+				<p class="mt-1 text-xs text-slate-600">Traer los pagos acreditados del período.</p>
 			</div>
 			<div class="rounded-xl border border-slate-200 bg-slate-50/60 px-4 py-3">
 				<p class="stat-label">Paso 2</p>
 				<p class="mt-1 text-sm font-semibold text-slate-800">Vincular ventas</p>
-				<p class="mt-1 text-xs text-slate-500">Emparejar cada pago con su venta MP.</p>
+				<p class="mt-1 text-xs text-slate-600">Emparejar cada pago con su venta MP.</p>
 			</div>
 			<div class="rounded-xl border border-slate-200 bg-slate-50/60 px-4 py-3">
 				<p class="stat-label">Paso 3</p>
 				<p class="mt-1 text-sm font-semibold text-slate-800">Revisar diferencias</p>
-				<p class="mt-1 text-xs text-slate-500">Detectar pagos sin venta y diferencias por día.</p>
+				<p class="mt-1 text-xs text-slate-600">Detectar pagos sin venta y diferencias por día.</p>
 			</div>
 		</div>
 	</div>

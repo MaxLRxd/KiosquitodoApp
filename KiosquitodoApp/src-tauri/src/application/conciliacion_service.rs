@@ -271,6 +271,10 @@ mod tests {
             Ok(self.ventas.lock().unwrap().clone())
         }
 
+        fn listar_ventas_rango(&self, _desde: &str, _hasta: &str) -> AppResult<Vec<Venta>> {
+            Ok(self.ventas.lock().unwrap().clone())
+        }
+
         fn obtener_items_venta(&self, _venta_id: i64) -> AppResult<Vec<VentaItem>> {
             Ok(Vec::new())
         }
@@ -297,6 +301,7 @@ mod tests {
         PagoMp {
             id: 0,
             mp_id: mp_id.to_string(),
+            estado: "approved".to_string(),
             fecha_aprobacion: Some("2026-09-10T10:30:00.000-03:00".to_string()),
             monto,
             monto_neto: Some(monto),

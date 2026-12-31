@@ -50,6 +50,26 @@ impl<V: VentaRepo, P: ProductoRepo> VentaService<V, P> {
         self.venta_repo.listar_ventas_dia(fecha)
     }
 
+    /// Lista las ventas en un rango de fechas locales (`YYYY-MM-DD`),
+    /// inclusive. Cualquiera de los extremos vacío = sin límite.
+    pub fn listar_ventas_rango(&self, desde: &str, hasta: &str) -> AppResult<Vec<Venta>> {
+        let desde = desde.trim();
+        let hasta = hasta.trim();
+        for (valor, nombre) in [(desde, "desde"), (hasta, "hasta")] {
+            if !valor.is_empty() && chrono::NaiveDate::parse_from_str(valor, "%Y-%m-%d").is_err() {
+                return Err(AppError::negocio(format!(
+                    "La fecha {nombre} debe tener formato YYYY-MM-DD"
+                )));
+            }
+        }
+        if !desde.is_empty() && !hasta.is_empty() && desde > hasta {
+            return Err(AppError::negocio(
+                "La fecha desde no puede ser posterior a la fecha hasta",
+            ));
+        }
+        self.venta_repo.listar_ventas_rango(desde, hasta)
+    }
+
     /// Obtiene los ítems de una venta.
     pub fn obtener_items_venta(&self, venta_id: i64) -> AppResult<Vec<VentaItem>> {
         self.venta_repo.obtener_items_venta(venta_id)
@@ -135,6 +155,7 @@ mod tests {
                 id,
                 nombre: nombre.to_string(),
                 barcode: Some("7790000000011".to_string()),
+                barcodes: vec!["7790000000011".to_string()],
                 precio_venta: 1000,
                 precio_costo: Some(500),
                 stock,
@@ -166,7 +187,7 @@ mod tests {
                 .lock()
                 .unwrap()
                 .iter()
-                .find(|p| p.activo && p.barcode.as_deref() == Some(barcode))
+                .find(|p| p.activo && p.barcodes.iter().any(|b| b == barcode))
                 .cloned())
         }
 
@@ -273,6 +294,10 @@ mod tests {
             Ok(self.ventas.lock().unwrap().clone())
         }
 
+        fn listar_ventas_rango(&self, _desde: &str, _hasta: &str) -> AppResult<Vec<Venta>> {
+            Ok(self.ventas.lock().unwrap().clone())
+        }
+
         fn obtener_items_venta(&self, venta_id: i64) -> AppResult<Vec<VentaItem>> {
             Ok(self
                 .ventas
@@ -327,6 +352,22 @@ mod tests {
 
         assert_eq!(venta.total, 2000);
         assert_eq!(svc.obtener_items_venta(venta.id).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn listar_ventas_rango_rechaza_fecha_invalida_o_invertida() {
+        let productos = Arc::new(MockProductos::nuevo());
+        let ventas = MockVentas::con_productos(productos.clone());
+        let svc = VentaService::new(ventas, productos);
+
+        assert!(svc.listar_ventas_rango("10/01/2026", "").is_err());
+        assert!(svc.listar_ventas_rango("", "2026-13-01").is_err());
+        let err = svc
+            .listar_ventas_rango("2026-01-12", "2026-01-10")
+            .unwrap_err();
+        assert!(matches!(err, AppError::Negocio(m) if m.contains("posterior")));
+        assert!(svc.listar_ventas_rango("2026-01-10", "2026-01-12").is_ok());
+        assert!(svc.listar_ventas_rango("", "").is_ok());
     }
 
     #[test]

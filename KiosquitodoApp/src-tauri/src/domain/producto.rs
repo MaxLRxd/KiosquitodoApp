@@ -1,20 +1,26 @@
-//! Entidad `Producto` y `Categoria`: validación de barcode, precios en centavos
-//! y stock mínimo.
+//! Entidad `Producto` y `Categoria`: validación de códigos de barras, precios
+//! en centavos y stock mínimo.
 //!
 //! Este módulo es **puro**: no conoce SQL, I/O ni Tauri. Solo expone tipos y
 //! funciones de validación reutilizables por la capa de aplicación.
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 /// Producto del inventario. Todos los montos en centavos (`i64`).
 ///
-/// Alineado con la tabla `productos` del esquema SQLite y con el DTO
-/// `Producto` del frontend (`src/lib/types/index.ts`).
+/// Alineado con la tabla `productos` + `producto_barcodes` del esquema SQLite
+/// y con el DTO `Producto` del frontend (`src/lib/types/index.ts`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Producto {
     pub id: i64,
     pub nombre: String,
+    /// Primer código del producto (0 o 1 código). Dato derivado de `barcodes`
+    /// que se conserva por compatibilidad con vistas y contratos anteriores.
     pub barcode: Option<String>,
+    /// Todos los códigos de barras del producto (puede estar vacío).
+    #[serde(default)]
+    pub barcodes: Vec<String>,
     pub precio_venta: i64,
     pub precio_costo: Option<i64>,
     pub stock: i64,
@@ -36,7 +42,9 @@ pub struct Categoria {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NuevoProducto {
     pub nombre: String,
-    pub barcode: Option<String>,
+    /// Códigos de barras del producto (opcional: lista vacía = sin código).
+    #[serde(default)]
+    pub barcodes: Vec<String>,
     pub precio_venta: i64,
     pub precio_costo: Option<i64>,
     pub stock_inicial: i64,
@@ -52,6 +60,34 @@ pub fn validar_barcode(barcode: &str) -> bool {
         8 | 12 | 13 => limpio.chars().all(|c| c.is_ascii_digit()),
         _ => false,
     }
+}
+
+/// Recorta espacios y descarta entradas vacías. El orden se conserva.
+pub fn normalizar_barcodes(barcodes: &[String]) -> Vec<String> {
+    barcodes
+        .iter()
+        .map(|b| b.trim().to_string())
+        .filter(|b| !b.is_empty())
+        .collect()
+}
+
+/// Valida una lista de códigos: cada uno debe tener formato EAN-8/UPC-A/EAN-13
+/// y no puede haber duplicados dentro de la lista. Una lista vacía es válida.
+pub fn validar_barcodes(barcodes: &[String]) -> Result<(), &'static str> {
+    let mut vistos = HashSet::new();
+    for codigo in barcodes {
+        let limpio = codigo.trim();
+        if limpio.is_empty() {
+            continue;
+        }
+        if !validar_barcode(limpio) {
+            return Err("El código de barras debe tener 8, 12 o 13 dígitos");
+        }
+        if !vistos.insert(limpio) {
+            return Err("No se puede repetir el mismo código de barras en el producto");
+        }
+    }
+    Ok(())
 }
 
 /// Reglas de precio: debe ser un monto positivo en centavos.
@@ -106,9 +142,7 @@ pub fn validar_nuevo_producto(nuevo: &NuevoProducto) -> Result<(), &'static str>
     if nuevo.nombre.trim().is_empty() {
         return Err("El nombre del producto no puede estar vacío");
     }
-    if !validar_barcode(nuevo.barcode.as_deref().unwrap_or("")) {
-        return Err("El código de barras debe tener 8, 12 o 13 dígitos");
-    }
+    validar_barcodes(&nuevo.barcodes)?;
     if !validar_precio(nuevo.precio_venta) {
         return Err("El precio de venta debe ser mayor a cero (centavos)");
     }
@@ -135,6 +169,7 @@ mod tests {
             id: 1,
             nombre: "Coca-Cola 1.5L".to_string(),
             barcode: Some("7790001234567".to_string()),
+            barcodes: vec!["7790001234567".to_string()],
             precio_venta: 3500,
             precio_costo: Some(2450),
             stock: 12,
@@ -212,7 +247,7 @@ mod tests {
     fn nuevo_producto_valido() {
         let nuevo = NuevoProducto {
             nombre: "Alfajor Jorgito".to_string(),
-            barcode: Some("7790001234567".to_string()),
+            barcodes: vec!["7790001234567".to_string()],
             precio_venta: 1500,
             precio_costo: Some(900),
             stock_inicial: 20,
@@ -245,7 +280,7 @@ mod tests {
     fn nuevo_valido() -> NuevoProducto {
         NuevoProducto {
             nombre: "Agua 500ml".to_string(),
-            barcode: Some("7790001234567".to_string()),
+            barcodes: vec!["7790001234567".to_string()],
             precio_venta: 1200,
             precio_costo: Some(600),
             stock_inicial: 30,
@@ -256,5 +291,57 @@ mod tests {
 
     fn config_default() -> i64 {
         5
+    }
+
+    #[test]
+    fn producto_sin_barcode_es_valido() {
+        let mut nuevo = nuevo_valido();
+        nuevo.barcodes = Vec::new();
+        assert!(validar_nuevo_producto(&nuevo).is_ok());
+    }
+
+    #[test]
+    fn producto_con_varios_barcodes_validos() {
+        let mut nuevo = nuevo_valido();
+        nuevo.barcodes = vec![
+            "7790001234567".to_string(),
+            "7790001234574".to_string(),
+            "12345678".to_string(),
+        ];
+        assert!(validar_nuevo_producto(&nuevo).is_ok());
+    }
+
+    #[test]
+    fn barcode_invalido_en_lista_se_rechaza() {
+        let mut nuevo = nuevo_valido();
+        nuevo.barcodes = vec!["7790001234567".to_string(), "123".to_string()];
+        assert_eq!(
+            validar_nuevo_producto(&nuevo),
+            Err("El código de barras debe tener 8, 12 o 13 dígitos")
+        );
+    }
+
+    #[test]
+    fn barcode_duplicado_en_lista_se_rechaza() {
+        let mut nuevo = nuevo_valido();
+        nuevo.barcodes = vec!["7790001234567".to_string(), "7790001234567".to_string()];
+        assert_eq!(
+            validar_nuevo_producto(&nuevo),
+            Err("No se puede repetir el mismo código de barras en el producto")
+        );
+    }
+
+    #[test]
+    fn normalizar_barcodes_recorta_y_descarta_vacios() {
+        let codigos = vec![
+            " 7790001234567 ".to_string(),
+            "".to_string(),
+            "   ".to_string(),
+            "12345678".to_string(),
+        ];
+        assert_eq!(
+            normalizar_barcodes(&codigos),
+            vec!["7790001234567".to_string(), "12345678".to_string()]
+        );
     }
 }

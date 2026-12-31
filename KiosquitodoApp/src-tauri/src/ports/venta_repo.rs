@@ -16,6 +16,10 @@ pub trait VentaRepo: Send + Sync {
     /// Lista las ventas de una fecha (`YYYY-MM-DD`), más recientes primero.
     fn listar_ventas_dia(&self, fecha: &str) -> AppResult<Vec<Venta>>;
 
+    /// Lista las ventas en un rango de fechas locales (`YYYY-MM-DD`),
+    /// inclusive en ambos extremos; vacío en un extremo = sin límite.
+    fn listar_ventas_rango(&self, desde: &str, hasta: &str) -> AppResult<Vec<Venta>>;
+
     /// Obtiene los ítems de una venta.
     fn obtener_items_venta(&self, venta_id: i64) -> AppResult<Vec<VentaItem>>;
 

@@ -11,7 +11,10 @@ export const MENSAJE_TOKEN_MP_INVALIDO =
 export interface Producto {
 	id: number;
 	nombre: string;
+	/** Primer código de barras (dato derivado de `barcodes`, compatibilidad). */
 	barcode: string | null;
+	/** Todos los códigos de barras del producto; puede estar vacío. */
+	barcodes: string[];
 	precio_venta: number; // centavos
 	precio_costo: number | null; // centavos
 	stock: number;
@@ -34,7 +37,7 @@ export interface CategoriaNueva {
 /** Comando de alta de producto (espejo de `NuevoProducto` en Rust). */
 export interface NuevoProducto {
 	nombre: string;
-	barcode: string | null;
+	barcodes: string[];
 	precio_venta: number; // centavos
 	precio_costo: number | null; // centavos
 	stock_inicial: number;
@@ -139,6 +142,8 @@ export interface ProgresoActualizacion {
 export interface MpPago {
 	id: number;
 	mp_id: string;
+	/** Estado en Mercado Pago (`approved`, `refunded`, `charged_back`, ...). */
+	estado?: string;
 	fecha_aprobacion: string | null;
 	monto: number; // centavos (bruto)
 	/** Lo que acredita MP después de comisiones; null si aún no se concilió. */

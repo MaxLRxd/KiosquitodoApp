@@ -169,14 +169,14 @@
 			</div>
 			<div class="min-w-0">
 				<p class="truncate text-base font-bold tracking-tight text-white">Kiosquitodo</p>
-				<p class="truncate text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">
+				<p class="truncate text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-400">
 					Gestión de kiosco
 				</p>
 			</div>
 		</div>
 
 		<nav class="flex-1 overflow-y-auto px-3 py-2">
-			<p class="px-3 pb-2 text-[10px] font-bold uppercase tracking-[0.2em] text-slate-600">
+			<p class="px-3 pb-2 text-[10px] font-bold uppercase tracking-[0.2em] text-slate-400">
 				Módulos
 			</p>
 			<ul class="space-y-1">
@@ -193,14 +193,14 @@
 								modulo.ruta
 							)
 								? 'bg-white/10 text-white shadow-sm ring-1 ring-white/10'
-								: 'text-slate-400 hover:bg-white/5 hover:text-slate-100'}"
+								: 'text-slate-300 hover:bg-white/5 hover:text-slate-100'}"
 						>
 							<span
 								class="grid h-8 w-8 shrink-0 place-items-center rounded-lg transition {esActiva(
 									modulo.ruta
 								)
 									? 'bg-indigo-500 text-white shadow-sm shadow-indigo-950/40'
-									: 'bg-white/5 text-slate-400 group-hover:text-slate-200'}"
+									: 'bg-white/5 text-slate-300 group-hover:text-slate-200'}"
 							>
 								<IconoModulo ruta={modulo.ruta} clase="h-4 w-4" />
 							</span>
@@ -228,7 +228,7 @@
 			</div>
 
 			<div class="flex shrink-0 items-center gap-3">
-				<span class="hidden text-sm capitalize text-slate-500 lg:block">{fechaLarga}</span>
+				<span class="hidden text-sm capitalize text-slate-600 lg:block">{fechaLarga}</span>
 				<span
 					class="rounded-lg bg-slate-100 px-3 py-1.5 font-mono text-sm font-semibold tabular-nums text-slate-700"
 				>

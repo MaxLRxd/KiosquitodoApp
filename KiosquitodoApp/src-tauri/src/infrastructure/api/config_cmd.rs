@@ -207,6 +207,40 @@ pub fn seleccionar_carpeta_backups(app: AppHandle) -> Result<Option<String>, Str
     }
 }
 
+/// Crea la carpeta de copias si no existe.
+fn preparar_carpeta_copias(ruta: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(ruta)
+}
+
+/// Lanza el explorador de archivos del sistema en la carpeta indicada.
+fn lanzar_explorador(ruta: &Path) -> std::io::Result<()> {
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer").arg(ruta).spawn()?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open").arg(ruta).spawn()?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open").arg(ruta).spawn()?;
+    }
+    Ok(())
+}
+
+/// Abre la carpeta configurada de copias de seguridad en el explorador.
+#[tauri::command]
+pub fn abrir_carpeta_backups(db: State<'_, DbConn>) -> Result<(), String> {
+    let dir = backup_dir_configurado(db.inner())?;
+    let ruta = Path::new(&dir);
+    preparar_carpeta_copias(ruta)
+        .map_err(|e| format!("No se pudo preparar la carpeta de copias: {e}"))?;
+    lanzar_explorador(ruta).map_err(|e| format!("No se pudo abrir la carpeta de copias: {e}"))?;
+    log::info!("Carpeta de copias abierta en el explorador");
+    Ok(())
+}
+
 /// ¿Está habilitado el arranque automático al iniciar sesión?
 #[tauri::command]
 pub fn autostart_estado(app: AppHandle) -> Result<bool, String> {
@@ -305,6 +339,17 @@ mod tests {
         ) -> AppResult<Vec<PagoMp>> {
             Ok(Vec::new())
         }
+    }
+
+    #[test]
+    fn preparar_carpeta_copias_crea_directorios() {
+        let dir = std::env::temp_dir()
+            .join(format!("kiosco_copias_{}", std::process::id()))
+            .join("sub");
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+        preparar_carpeta_copias(&dir).unwrap();
+        assert!(dir.is_dir());
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
 
     #[tokio::test]

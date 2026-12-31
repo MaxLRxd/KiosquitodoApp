@@ -1,17 +1,19 @@
 //! Implementación SQLite del repositorio de productos.
 
-use crate::domain::producto::{Categoria, NuevoProducto, Producto};
+use crate::domain::producto::{normalizar_barcodes, Categoria, NuevoProducto, Producto};
 use crate::errors::{AppError, AppResult};
 use crate::infrastructure::db::DbConn;
 use crate::ports::producto_repo::{CategoriaRepo, ProductoRepo};
-use rusqlite::{params, OptionalExtension, Row};
+use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
+use std::collections::HashMap;
 
-/// Convierte una fila SQLite a `Producto`.
+/// Convierte una fila SQLite a `Producto` (sin códigos; se adjuntan después).
 fn fila_a_producto(row: &Row) -> rusqlite::Result<Producto> {
     Ok(Producto {
         id: row.get(0)?,
         nombre: row.get(1)?,
         barcode: row.get(2)?,
+        barcodes: Vec::new(),
         precio_venta: row.get(3)?,
         precio_costo: row.get(4)?,
         stock: row.get(5)?,
@@ -21,8 +23,92 @@ fn fila_a_producto(row: &Row) -> rusqlite::Result<Producto> {
     })
 }
 
-const COLUMNAS_PRODUCTO: &str =
-    "id, nombre, barcode, precio_venta, precio_costo, stock, stock_minimo, activo, categoria_id";
+const COLUMNAS_PRODUCTO: &str = "p.id, p.nombre, p.barcode, p.precio_venta, p.precio_costo, \
+     p.stock, p.stock_minimo, p.activo, p.categoria_id";
+
+fn codigo_duplicado() -> AppError {
+    AppError::from("Ya existe un producto con ese código de barras".to_string())
+}
+
+/// Traduce una violación de `UNIQUE` de `producto_barcodes.barcode` a un error
+/// de negocio legible; otros errores se propagan tal cual.
+fn mapear_error_barcode(e: rusqlite::Error) -> AppError {
+    match &e {
+        rusqlite::Error::SqliteFailure(err, _)
+            if err.code == rusqlite::ErrorCode::ConstraintViolation =>
+        {
+            codigo_duplicado()
+        }
+        _ => AppError::from(e),
+    }
+}
+
+/// Carga los códigos de un producto (o el legacy si la tabla aún no tuviera
+/// filas para él).
+fn cargar_barcodes(
+    conn: &Connection,
+    producto_id: i64,
+    legacy: Option<String>,
+) -> AppResult<Vec<String>> {
+    let mut stmt = conn
+        .prepare("SELECT barcode FROM producto_barcodes WHERE producto_id = ?1 ORDER BY id ASC")?;
+    let codigos = stmt
+        .query_map(params![producto_id], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    if codigos.is_empty() {
+        if let Some(c) = legacy {
+            let limpio = c.trim().to_string();
+            if !limpio.is_empty() {
+                return Ok(vec![limpio]);
+            }
+        }
+    }
+    Ok(codigos)
+}
+
+/// Completa `barcodes` y `barcode` derivado de una lista de productos usando
+/// una sola consulta a `producto_barcodes`.
+fn adjuntar_barcodes(conn: &Connection, productos: &mut [Producto]) -> AppResult<()> {
+    if productos.is_empty() {
+        return Ok(());
+    }
+    let mut por_id: HashMap<i64, Vec<String>> = HashMap::new();
+    let mut stmt = conn.prepare(
+        "SELECT producto_id, barcode FROM producto_barcodes ORDER BY producto_id ASC, id ASC",
+    )?;
+    let filas = stmt.query_map([], |row| {
+        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+    })?;
+    for fila in filas {
+        let (producto_id, barcode) = fila?;
+        por_id.entry(producto_id).or_default().push(barcode);
+    }
+    for p in productos.iter_mut() {
+        let mut codigos = por_id.remove(&p.id).unwrap_or_default();
+        if codigos.is_empty() {
+            if let Some(legacy) = p.barcode.as_deref() {
+                let limpio = legacy.trim().to_string();
+                if !limpio.is_empty() {
+                    codigos.push(limpio);
+                }
+            }
+        }
+        p.barcode = codigos.first().cloned();
+        p.barcodes = codigos;
+    }
+    Ok(())
+}
+
+fn insertar_barcodes(tx: &Transaction<'_>, producto_id: i64, barcodes: &[String]) -> AppResult<()> {
+    for codigo in barcodes {
+        tx.execute(
+            "INSERT INTO producto_barcodes (producto_id, barcode) VALUES (?1, ?2)",
+            params![producto_id, codigo],
+        )
+        .map_err(mapear_error_barcode)?;
+    }
+    Ok(())
+}
 
 /// Normaliza el motivo (texto libre) que envía la UI a uno de los valores
 /// permitidos por el `CHECK` de `movimientos_stock.tipo`. Si no coincide con
@@ -59,26 +145,38 @@ impl ProductoRepo for ProductoSqlite {
         let resultado = conn
             .query_row(
                 &format!(
-                    "SELECT {COLUMNAS_PRODUCTO} FROM productos \
-                     WHERE barcode = ?1 AND activo = 1"
+                    "SELECT {COLUMNAS_PRODUCTO} FROM productos p \
+                     JOIN producto_barcodes b ON b.producto_id = p.id \
+                     WHERE b.barcode = ?1 AND p.activo = 1 \
+                     LIMIT 1"
                 ),
-                params![barcode],
+                params![barcode.trim()],
                 fila_a_producto,
             )
             .optional()?;
-        Ok(resultado)
+        let Some(mut producto) = resultado else {
+            return Ok(None);
+        };
+        producto.barcodes = cargar_barcodes(&conn, producto.id, producto.barcode.clone())?;
+        producto.barcode = producto.barcodes.first().cloned();
+        Ok(Some(producto))
     }
 
     fn buscar_por_id(&self, id: i64) -> AppResult<Option<Producto>> {
         let conn = self.db.conn.lock().expect("mutex de BD envenenado");
         let resultado = conn
             .query_row(
-                &format!("SELECT {COLUMNAS_PRODUCTO} FROM productos WHERE id = ?1"),
+                &format!("SELECT {COLUMNAS_PRODUCTO} FROM productos p WHERE p.id = ?1"),
                 params![id],
                 fila_a_producto,
             )
             .optional()?;
-        Ok(resultado)
+        let Some(mut producto) = resultado else {
+            return Ok(None);
+        };
+        producto.barcodes = cargar_barcodes(&conn, producto.id, producto.barcode.clone())?;
+        producto.barcode = producto.barcodes.first().cloned();
+        Ok(Some(producto))
     }
 
     fn listar_productos(
@@ -94,11 +192,13 @@ impl ProductoRepo for ProductoSqlite {
         // ?2 IS NULL actúa como "todas las categorías" cuando llega None,
         // manteniendo el conteo de placeholders estable (4 siempre).
         let sql = format!(
-            "SELECT {COLUMNAS_PRODUCTO} FROM productos \
-             WHERE activo = 1 \
-               AND (nombre LIKE ?1 OR COALESCE(barcode, '') LIKE ?1) \
-               AND (?2 IS NULL OR categoria_id = ?2) \
-             ORDER BY nombre LIMIT ?3 OFFSET ?4"
+            "SELECT {COLUMNAS_PRODUCTO} FROM productos p \
+             WHERE p.activo = 1 \
+               AND (p.nombre LIKE ?1 OR EXISTS ( \
+                    SELECT 1 FROM producto_barcodes b \
+                    WHERE b.producto_id = p.id AND b.barcode LIKE ?1)) \
+               AND (?2 IS NULL OR p.categoria_id = ?2) \
+             ORDER BY p.nombre LIMIT ?3 OFFSET ?4"
         );
 
         let mut stmt = conn.prepare(&sql)?;
@@ -106,44 +206,40 @@ impl ProductoRepo for ProductoSqlite {
             params![filtro_like, categoria_id, limite, offset],
             fila_a_producto,
         )?;
-        let productos = rows.collect::<Result<Vec<_>, _>>()?;
+        let mut productos = rows.collect::<Result<Vec<_>, _>>()?;
+        drop(stmt);
+        adjuntar_barcodes(&conn, &mut productos)?;
         Ok(productos)
     }
 
     fn crear_producto(&self, nuevo: &NuevoProducto) -> AppResult<Producto> {
-        let conn = self.db.conn.lock().expect("mutex de BD envenenado");
+        let codigos = normalizar_barcodes(&nuevo.barcodes);
+        let mut conn = self.db.conn.lock().expect("mutex de BD envenenado");
+        let tx = conn.transaction()?;
 
-        // Barcode único: si ya existe uno activo/inactivo con ese código, falla.
-        conn.execute(
+        tx.execute(
             "INSERT INTO productos \
              (nombre, barcode, precio_venta, precio_costo, stock, stock_minimo, categoria_id) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+             VALUES (?1, NULL, ?2, ?3, ?4, ?5, ?6)",
             params![
                 nuevo.nombre.trim(),
-                nuevo.barcode.clone(),
                 nuevo.precio_venta,
                 nuevo.precio_costo,
                 nuevo.stock_inicial,
                 nuevo.stock_minimo,
                 nuevo.categoria_id,
             ],
-        )
-        .map_err(|e| match e {
-            rusqlite::Error::SqliteFailure(e, _)
-                if e.code == rusqlite::ErrorCode::ConstraintViolation =>
-            {
-                AppError::from("Ya existe un producto con ese código de barras".to_string())
-            }
-            otros => AppError::from(otros),
-        })?;
+        )?;
 
-        let id = conn.last_insert_rowid();
-        drop(conn);
+        let id = tx.last_insert_rowid();
+        insertar_barcodes(&tx, id, &codigos)?;
+        tx.commit()?;
 
         Ok(Producto {
             id,
             nombre: nuevo.nombre.trim().to_string(),
-            barcode: nuevo.barcode.clone(),
+            barcode: codigos.first().cloned(),
+            barcodes: codigos,
             precio_venta: nuevo.precio_venta,
             precio_costo: nuevo.precio_costo,
             stock: nuevo.stock_inicial,
@@ -154,16 +250,17 @@ impl ProductoRepo for ProductoSqlite {
     }
 
     fn actualizar_producto(&self, producto: &Producto) -> AppResult<()> {
-        let conn = self.db.conn.lock().expect("mutex de BD envenenado");
-        conn.execute(
+        let codigos = normalizar_barcodes(&producto.barcodes);
+        let mut conn = self.db.conn.lock().expect("mutex de BD envenenado");
+        let tx = conn.transaction()?;
+        tx.execute(
             "UPDATE productos SET \
-                nombre = ?1, barcode = ?2, precio_venta = ?3, precio_costo = ?4, \
-                stock_minimo = ?5, categoria_id = ?6, \
+                nombre = ?1, barcode = NULL, precio_venta = ?2, precio_costo = ?3, \
+                stock_minimo = ?4, categoria_id = ?5, \
                 actualizado_en = strftime('%Y-%m-%dT%H:%M:%fZ','now') \
-             WHERE id = ?7",
+             WHERE id = ?6",
             params![
                 producto.nombre.trim(),
-                producto.barcode,
                 producto.precio_venta,
                 producto.precio_costo,
                 producto.stock_minimo,
@@ -171,6 +268,12 @@ impl ProductoRepo for ProductoSqlite {
                 producto.id,
             ],
         )?;
+        tx.execute(
+            "DELETE FROM producto_barcodes WHERE producto_id = ?1",
+            params![producto.id],
+        )?;
+        insertar_barcodes(&tx, producto.id, &codigos)?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -308,11 +411,23 @@ mod tests {
     fn nuevo(nombre: &str, barcode: &str, precio: i64) -> NuevoProducto {
         NuevoProducto {
             nombre: nombre.to_string(),
-            barcode: if barcode.is_empty() {
-                None
+            barcodes: if barcode.is_empty() {
+                Vec::new()
             } else {
-                Some(barcode.to_string())
+                vec![barcode.to_string()]
             },
+            precio_venta: precio,
+            precio_costo: Some(precio / 2),
+            stock_inicial: 10,
+            stock_minimo: 2,
+            categoria_id: None,
+        }
+    }
+
+    fn nuevo_con_barcodes(nombre: &str, barcodes: &[&str], precio: i64) -> NuevoProducto {
+        NuevoProducto {
+            nombre: nombre.to_string(),
+            barcodes: barcodes.iter().map(|b| b.to_string()).collect(),
             precio_venta: precio,
             precio_costo: Some(precio / 2),
             stock_inicial: 10,
@@ -374,7 +489,84 @@ mod tests {
         let r = repo();
         r.crear_producto(&nuevo("A", "7790001234567", 100)).unwrap();
         let res = r.crear_producto(&nuevo("B", "7790001234567", 200));
-        assert!(res.is_err());
+        assert!(matches!(res, Err(AppError::Negocio(_))));
+    }
+
+    #[test]
+    fn crear_sin_barcode_es_valido() {
+        let r = repo();
+        let creado = r.crear_producto(&nuevo("Sin código", "", 500)).unwrap();
+        assert!(creado.barcode.is_none());
+        assert!(creado.barcodes.is_empty());
+        assert!(r.buscar_por_barcode("").unwrap().is_none());
+    }
+
+    #[test]
+    fn crear_varios_barcodes_y_buscar_cualquiera() {
+        let r = repo();
+        let creado = r
+            .crear_producto(&nuevo_con_barcodes(
+                "Masitas",
+                &["7790001234567", "7790001234574"],
+                800,
+            ))
+            .unwrap();
+        assert_eq!(creado.barcodes.len(), 2);
+        assert_eq!(creado.barcode.as_deref(), Some("7790001234567"));
+
+        let por_primero = r.buscar_por_barcode("7790001234567").unwrap().unwrap();
+        let por_segundo = r.buscar_por_barcode("7790001234574").unwrap().unwrap();
+        assert_eq!(por_primero.id, creado.id);
+        assert_eq!(por_segundo.id, creado.id);
+        assert_eq!(por_segundo.barcodes.len(), 2);
+
+        // Filtro por código secundario en el listado
+        let filtrados = r.listar_productos("7790001234574", None, 10, 0).unwrap();
+        assert_eq!(filtrados.len(), 1);
+        assert_eq!(filtrados[0].id, creado.id);
+    }
+
+    #[test]
+    fn actualizar_reemplaza_barcodes_y_rechaza_codigo_ajeno() {
+        let r = repo();
+        let a = r
+            .crear_producto(&nuevo_con_barcodes("A", &["7790001234567"], 100))
+            .unwrap();
+        let b = r
+            .crear_producto(&nuevo_con_barcodes("B", &["7790001234574"], 200))
+            .unwrap();
+
+        // Quitar el único código y agregar otro al producto A
+        let mut editado = a.clone();
+        editado.barcodes = vec!["7790001234581".to_string()];
+        r.actualizar_producto(&editado).unwrap();
+        assert!(r.buscar_por_barcode("7790001234567").unwrap().is_none());
+        let encontrado = r.buscar_por_barcode("7790001234581").unwrap().unwrap();
+        assert_eq!(encontrado.id, a.id);
+
+        // Intentar asignar a B un código que ya tiene A debe fallar y no dejar
+        // barcodes a medio actualizar.
+        let mut b_editado = b.clone();
+        b_editado.barcodes = vec!["7790001234581".to_string()];
+        let err = r.actualizar_producto(&b_editado).unwrap_err();
+        assert!(matches!(err, AppError::Negocio(_)));
+        let b_guardado = r.buscar_por_id(b.id).unwrap().unwrap();
+        assert_eq!(b_guardado.barcodes, vec!["7790001234574".to_string()]);
+    }
+
+    #[test]
+    fn actualizar_a_sin_barcodes_es_valido() {
+        let r = repo();
+        let creado = r
+            .crear_producto(&nuevo_con_barcodes("A", &["7790001234567"], 100))
+            .unwrap();
+        let mut editado = creado.clone();
+        editado.barcodes.clear();
+        editado.barcode = None;
+        r.actualizar_producto(&editado).unwrap();
+        let guardado = r.buscar_por_id(creado.id).unwrap().unwrap();
+        assert!(guardado.barcodes.is_empty());
+        assert!(guardado.barcode.is_none());
     }
 
     #[test]

@@ -11,6 +11,7 @@ import type {
 	FiadoConPagos,
 	InfoActualizacion,
 	ItemVenta,
+	MpPago,
 	NuevoEgreso,
 	NuevoFiado,
 	NuevoPagoFiado,
@@ -112,6 +113,16 @@ export function obtenerVenta(id: number): Promise<Venta | null> {
 /** Lista las ventas del día (`YYYY-MM-DD`), más recientes primero. */
 export function listarVentasDia(fecha: string): Promise<Venta[]> {
 	return ejecutar<Venta[]>('listar_ventas_dia', { fecha });
+}
+
+/** Lista ventas en un rango de días locales, inclusive (extremos vacíos = sin límite). */
+export function listarVentasRango(desde: string, hasta: string): Promise<Venta[]> {
+	return ejecutar<Venta[]>('listar_ventas_rango', { desde, hasta });
+}
+
+/** Lista transferencias/pagos de Mercado Pago en un rango de días locales, inclusive. */
+export function listarPagosMp(desde: string, hasta: string): Promise<MpPago[]> {
+	return ejecutar<MpPago[]>('listar_pagos_mp', { desde, hasta });
 }
 
 /** Registra una devolución y repone el stock de los ítems devueltos. */
@@ -227,6 +238,11 @@ export function eliminarTokenMp(): Promise<void> {
 /** Abre el diálogo nativo; devuelve la carpeta o `null` si se cancela. */
 export function seleccionarCarpetaBackups(): Promise<string | null> {
 	return ejecutar<string | null>('seleccionar_carpeta_backups', {});
+}
+
+/** Abre en el explorador del sistema la carpeta de copias de seguridad. */
+export function abrirCarpetaBackups(): Promise<void> {
+	return ejecutar<void>('abrir_carpeta_backups', {});
 }
 
 // ── Auto-update ───────────────────────────────────────────────────────────

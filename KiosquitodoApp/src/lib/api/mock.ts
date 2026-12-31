@@ -34,6 +34,7 @@ import type {
 } from '$lib/types';
 import { formatearPesos } from '$lib/utils/moneda';
 import {
+	fechaLocalIso,
 	parsearFechaLocal,
 	rangoPeriodo,
 	sumarPeriodo,
@@ -69,8 +70,8 @@ export function crearCategoria(id: number, nombre: string, color?: string): Cate
 }
 
 export function crearProducto(partial: Partial<Producto> & { id: number; nombre: string }): Producto {
-	return {
-		barcode: null,
+	const barcodes = partial.barcodes ?? (partial.barcode ? [partial.barcode] : []);
+	const base = {
 		precio_venta: 0,
 		precio_costo: null,
 		stock: 0,
@@ -78,6 +79,11 @@ export function crearProducto(partial: Partial<Producto> & { id: number; nombre:
 		activo: true,
 		categoria_id: null,
 		...partial
+	};
+	return {
+		...base,
+		barcodes,
+		barcode: barcodes[0] ?? null
 	};
 }
 
@@ -130,6 +136,7 @@ export function crearTienda(): TiendaMock {
 				id: 1,
 				nombre: 'Coca-Cola 500ml',
 				barcode: '7790000000016',
+				barcodes: ['7790000000016', '7790000000054'],
 				precio_venta: 180000,
 				precio_costo: 140000,
 				stock: 6,
@@ -199,7 +206,7 @@ const configuracionPorDefecto = (): ConfiguracionApp => ({
 	sync_intervalo_minutos: 15,
 	inactividad_minutos: 5,
 	sonidos_activos: true,
-	backup_dir: 'mock://KioscoBackups',
+	backup_dir: 'mock://CopiasKiosco',
 	actualizaciones_url:
 		'https://github.com/MaxLRxd/KiosquitodoApp/releases/latest/download/latest.json',
 	actualizaciones_auto: true
@@ -297,7 +304,12 @@ export function mockEliminarTokenMp(): void {
 
 /** `seleccionar_carpeta_backups()`: carpeta simulada distinta de la default. */
 export function mockSeleccionarCarpetaBackups(): string {
-	return 'mock://BackupsElegidos';
+	return 'mock://CopiasElegidas';
+}
+
+/** `abrir_carpeta_backups()`: en navegador no hay explorador nativo. */
+export function mockAbrirCarpetaBackups(): void {
+	throw new Error('Abrir la carpeta solo está disponible en la app de escritorio');
 }
 
 /** `estado_actualizacion()`: versión y endpoint del mock. */
@@ -365,10 +377,19 @@ export function reiniciarTiendaMock(): void {
 	backupDiarioMockCreado = false;
 }
 
-/** `SELECT * FROM productos WHERE barcode = ?1 AND activo = 1`. */
+/** Códigos efectivos de un producto (compatibilidad con datos viejos). */
+export function barcodesDeProducto(p: Pick<Producto, 'barcode' | 'barcodes'>): string[] {
+	if (Array.isArray(p.barcodes)) return p.barcodes;
+	return p.barcode ? [p.barcode] : [];
+}
+
+/** `SELECT * FROM productos JOIN producto_barcodes WHERE barcode = ?1 AND activo = 1`. */
 export function mockBuscarProductoPorBarcode(barcode: string): Producto | null {
 	const codigo = barcode?.trim() ?? '';
-	return tiendaMock.productos.find((p) => p.activo && p.barcode === codigo) ?? null;
+	if (codigo === '') return null;
+	return (
+		tiendaMock.productos.find((p) => p.activo && barcodesDeProducto(p).includes(codigo)) ?? null
+	);
 }
 
 /**
@@ -388,7 +409,7 @@ export function mockListarProductos(
 		if (termino === '') return true;
 		return (
 			p.nombre.toLowerCase().includes(termino) ||
-			(p.barcode?.toLowerCase().includes(termino) ?? false)
+			barcodesDeProducto(p).some((b) => b.toLowerCase().includes(termino))
 		);
 	});
 	// El repo SQLite ordena por nombre ascendente (producto_service).
@@ -401,14 +422,36 @@ export function mockListarProductos(
 export function validarBarcode(codigo: string | null | undefined): boolean {
 	const limpio = (codigo ?? '').trim();
 	return (
-		limpio.length === 8 || limpio.length === 12 || limpio.length === 13
-	) && [...limpio].every((c) => c >= '0' && c <= '9');
+		(limpio.length === 8 || limpio.length === 12 || limpio.length === 13) &&
+		[...limpio].every((c) => c >= '0' && c <= '9')
+	);
+}
+
+/** Recorta espacios y descarta entradas vacías; conserva el orden. */
+export function normalizarBarcodes(barcodes: string[]): string[] {
+	return (barcodes ?? []).map((b) => String(b).trim()).filter((b) => b !== '');
+}
+
+/** Valida formato y duplicados internos de una lista de códigos. */
+export function validarBarcodes(barcodes: string[]): string | null {
+	const vistos = new Set<string>();
+	for (const codigo of barcodes ?? []) {
+		const limpio = codigo.trim();
+		if (limpio === '') continue;
+		if (!validarBarcode(limpio)) return 'El código de barras debe tener 8, 12 o 13 dígitos';
+		if (vistos.has(limpio)) {
+			return 'No se puede repetir el mismo código de barras en el producto';
+		}
+		vistos.add(limpio);
+	}
+	return null;
 }
 
 /** Valida un `NuevoProducto`; devuelve el mensaje de la primera regla violada. */
 export function validarNuevoProducto(nuevo: NuevoProducto): string | null {
 	if (nuevo.nombre.trim() === '') return 'El nombre del producto no puede estar vacío';
-	if (!validarBarcode(nuevo.barcode)) return 'El código de barras debe tener 8, 12 o 13 dígitos';
+	const errorBarcodes = validarBarcodes(nuevo.barcodes ?? []);
+	if (errorBarcodes) return errorBarcodes;
 	if (nuevo.precio_venta <= 0) return 'El precio de venta debe ser mayor a cero (centavos)';
 	if (nuevo.precio_costo !== null && nuevo.precio_costo < 0)
 		return 'El precio de costo no puede ser negativo (centavos)';
@@ -420,7 +463,8 @@ export function validarNuevoProducto(nuevo: NuevoProducto): string | null {
 /** Valida un `Producto` existente (mismas reglas que el de alta). */
 export function validarProductoActualizado(producto: Producto): string | null {
 	if (producto.nombre.trim() === '') return 'El nombre del producto no puede estar vacío';
-	if (!validarBarcode(producto.barcode)) return 'El código de barras debe tener 8, 12 o 13 dígitos';
+	const errorBarcodes = validarBarcodes(barcodesDeProducto(producto));
+	if (errorBarcodes) return errorBarcodes;
 	if (producto.precio_venta <= 0) return 'El precio de venta debe ser mayor a cero (centavos)';
 	if (producto.precio_costo !== null && producto.precio_costo < 0)
 		return 'El precio de costo no puede ser negativo (centavos)';
@@ -437,14 +481,17 @@ export function mockCrearProducto(nuevo: NuevoProducto): Producto {
 	const error = validarNuevoProducto(nuevo);
 	if (error) throw new Error(error);
 
-	const barcodeLimpio = (nuevo.barcode ?? '').trim();
-	const duplicado = tiendaMock.productos.some((p) => p.barcode === barcodeLimpio);
+	const barcodes = normalizarBarcodes(nuevo.barcodes ?? []);
+	const duplicado = barcodes.some((codigo) =>
+		tiendaMock.productos.some((p) => barcodesDeProducto(p).includes(codigo))
+	);
 	if (duplicado) throw new Error('Ya existe un producto con ese código de barras');
 
 	const producto: Producto = {
 		id: tiendaMock.proximoIdProducto++,
 		nombre: nuevo.nombre.trim(),
-		barcode: barcodeLimpio,
+		barcode: barcodes[0] ?? null,
+		barcodes,
 		precio_venta: nuevo.precio_venta,
 		precio_costo: nuevo.precio_costo,
 		stock: nuevo.stock_inicial,
@@ -467,8 +514,21 @@ export function mockActualizarProducto(producto: Producto): void {
 	if (error) throw new Error(error);
 	const indice = tiendaMock.productos.findIndex((p) => p.id === producto.id);
 	if (indice === -1) throw new Error('El producto no existe');
+	const barcodes = normalizarBarcodes(barcodesDeProducto(producto));
+	const duplicado = barcodes.some((codigo) =>
+		tiendaMock.productos.some(
+			(p) => p.id !== producto.id && barcodesDeProducto(p).includes(codigo)
+		)
+	);
+	if (duplicado) throw new Error('Ya existe un producto con ese código de barras');
 	const actual = tiendaMock.productos[indice];
-	tiendaMock.productos[indice] = { ...actual, ...producto, stock: actual.stock };
+	tiendaMock.productos[indice] = {
+		...actual,
+		...producto,
+		barcode: barcodes[0] ?? null,
+		barcodes,
+		stock: actual.stock
+	};
 }
 
 /** `eliminar_producto(id)`: baja lógica (activo = false), conserva historial. */
@@ -744,6 +804,56 @@ export function mockListarVentasDia(fecha: string): Venta[] {
 	return tiendaMock.ventas
 		.filter((v) => v.hora.startsWith(fecha))
 		.sort((a, b) => b.hora.localeCompare(a.hora));
+}
+
+/** Valida un rango `YYYY-MM-DD` opcional con el mismo contrato que Rust. */
+function validarRangoFechas(desde: string, hasta: string): { desde: string; hasta: string } {
+	const d = desde.trim();
+	const h = hasta.trim();
+	for (const [valor, nombre] of [
+		[d, 'desde'],
+		[h, 'hasta']
+	] as const) {
+		if (valor !== '') {
+			const error = validarFechaIso(valor);
+			if (error) throw new Error(`La fecha ${nombre} debe tener formato YYYY-MM-DD`);
+		}
+	}
+	if (d !== '' && h !== '' && d > h) {
+		throw new Error('La fecha desde no puede ser posterior a la fecha hasta');
+	}
+	return { desde: d, hasta: h };
+}
+
+/** `listar_ventas_rango(desde, hasta)`: rango local inclusivo, sin límites si está vacío. */
+export function mockListarVentasRango(desde: string, hasta: string): Venta[] {
+	const r = validarRangoFechas(desde, hasta);
+	return tiendaMock.ventas
+		.filter((v) => {
+			const dia = v.hora.slice(0, 10);
+			return (r.desde === '' || dia >= r.desde) && (r.hasta === '' || dia <= r.hasta);
+		})
+		.sort((a, b) => b.hora.localeCompare(a.hora));
+}
+
+/** Fecha local `YYYY-MM-DD` de un timestamp de pago MP (o `null`). */
+function diaLocalPagoMp(fecha: string | null): string | null {
+	if (!fecha) return null;
+	const instante = new Date(fecha);
+	if (Number.isNaN(instante.getTime())) return fecha.slice(0, 10);
+	return fechaLocalIso(instante);
+}
+
+/** `listar_pagos_mp(desde, hasta)`: pagos importados en el rango local inclusivo. */
+export function mockListarPagosMp(desde: string, hasta: string): MpPago[] {
+	const r = validarRangoFechas(desde, hasta);
+	return tiendaMock.pagosMp
+		.filter((p) => {
+			const dia = diaLocalPagoMp(p.fecha_aprobacion);
+			if (dia === null) return r.desde === '' && r.hasta === '';
+			return (r.desde === '' || dia >= r.desde) && (r.hasta === '' || dia <= r.hasta);
+		})
+		.sort((a, b) => (b.fecha_aprobacion ?? '').localeCompare(a.fecha_aprobacion ?? ''));
 }
 
 /**
@@ -1623,6 +1733,12 @@ export function ejecutarMock<T>(comando: string, args: Record<string, unknown> =
 			return Promise.resolve(mockObtenerVenta(args.id as number) as T);
 		case 'listar_ventas_dia':
 			return Promise.resolve(mockListarVentasDia(args.fecha as string) as T);
+		case 'listar_ventas_rango':
+			return Promise.resolve(
+				mockListarVentasRango(args.desde as string, args.hasta as string) as T
+			);
+		case 'listar_pagos_mp':
+			return Promise.resolve(mockListarPagosMp(args.desde as string, args.hasta as string) as T);
 		case 'registrar_devolucion':
 			mockRegistrarDevolucion(
 				args.venta_id as number,
@@ -1662,6 +1778,9 @@ export function ejecutarMock<T>(comando: string, args: Record<string, unknown> =
 			return Promise.resolve(undefined as T);
 		case 'seleccionar_carpeta_backups':
 			return Promise.resolve(mockSeleccionarCarpetaBackups() as T);
+		case 'abrir_carpeta_backups':
+			mockAbrirCarpetaBackups();
+			return Promise.resolve(undefined as T);
 		case 'estado_actualizacion':
 			return Promise.resolve(mockEstadoActualizacion() as T);
 		case 'buscar_actualizacion':

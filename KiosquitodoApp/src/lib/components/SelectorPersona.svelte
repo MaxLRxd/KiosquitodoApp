@@ -163,7 +163,7 @@
 			Persona seleccionada: {seleccionada.nombre}
 		</p>
 	{:else if abierto && coincidenciaExacta}
-		<p class="mt-1 text-[11px] text-slate-500">
+		<p class="mt-1 text-[11px] text-slate-600">
 			Ya existe: {coincidenciaExacta.nombre}. Seleccionala para usarla.
 		</p>
 	{:else if similares.length > 0}
@@ -195,7 +195,7 @@
 					{/each}
 				</ul>
 			{:else}
-				<p class="px-3 py-2 text-xs text-slate-500">
+				<p class="px-3 py-2 text-xs text-slate-600">
 					{consulta === ''
 						? 'Todavía no hay personas. Escribí un nombre para crearla.'
 						: 'No hay personas con ese nombre.'}

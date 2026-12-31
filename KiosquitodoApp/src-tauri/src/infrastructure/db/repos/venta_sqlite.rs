@@ -34,6 +34,46 @@ fn fila_a_venta(row: &Row) -> rusqlite::Result<Venta> {
     })
 }
 
+/// Ejecuta la consulta de ventas con ítems aplicando la condición SQL recibida.
+fn consultar_ventas(
+    conn: &Connection,
+    condicion: &str,
+    parametros: impl rusqlite::Params,
+) -> AppResult<Vec<Venta>> {
+    // Un solo JOIN (en vez de 1 + N consultas): las filas de ítems de una
+    // misma venta quedan contiguas gracias al ORDER BY por id de venta.
+    let sql = format!(
+        "SELECT v.id, v.total, v.medio_pago, v.monto_efectivo, v.monto_mp, \
+                v.descripcion_mp, v.hora, \
+                i.producto_id, i.cantidad, i.precio_unitario \
+         FROM ventas v \
+         LEFT JOIN venta_items i ON i.venta_id = v.id \
+         {condicion} \
+         ORDER BY v.hora DESC, v.id DESC, i.id ASC"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let mut rows = stmt.query(parametros)?;
+    let mut ventas: Vec<Venta> = Vec::new();
+    while let Some(row) = rows.next()? {
+        let venta_id: i64 = row.get(0)?;
+        if ventas.last().map(|v| v.id) != Some(venta_id) {
+            ventas.push(fila_a_venta(row)?);
+        }
+        if let Some(producto_id) = row.get::<_, Option<i64>>(7)? {
+            ventas
+                .last_mut()
+                .expect("venta recién insertada")
+                .items
+                .push(VentaItem {
+                    producto_id,
+                    cantidad: row.get(8)?,
+                    precio_unitario: row.get(9)?,
+                });
+        }
+    }
+    Ok(ventas)
+}
+
 /// Adaptador SQLite que implementa `VentaRepo`.
 pub struct VentaSqlite {
     db: DbConn,
@@ -168,38 +208,21 @@ impl VentaRepo for VentaSqlite {
 
     fn listar_ventas_dia(&self, fecha: &str) -> AppResult<Vec<Venta>> {
         let conn = self.db.conn.lock().expect("lock");
-        // Un solo JOIN (en vez de 1 + N consultas): las filas de ítems de una
-        // misma venta quedan contiguas gracias al ORDER BY por id de venta.
-        let mut stmt = conn.prepare(
-            "SELECT v.id, v.total, v.medio_pago, v.monto_efectivo, v.monto_mp, \
-                    v.descripcion_mp, v.hora, \
-                    i.producto_id, i.cantidad, i.precio_unitario \
-             FROM ventas v \
-             LEFT JOIN venta_items i ON i.venta_id = v.id \
-             WHERE date(v.hora, 'localtime') = ?1 \
-             ORDER BY v.hora DESC, v.id DESC, i.id ASC",
-        )?;
+        consultar_ventas(
+            &conn,
+            "WHERE date(v.hora, 'localtime') = ?1",
+            params![fecha],
+        )
+    }
 
-        let mut rows = stmt.query(params![fecha])?;
-        let mut ventas: Vec<Venta> = Vec::new();
-        while let Some(row) = rows.next()? {
-            let venta_id: i64 = row.get(0)?;
-            if ventas.last().map(|v| v.id) != Some(venta_id) {
-                ventas.push(fila_a_venta(row)?);
-            }
-            if let Some(producto_id) = row.get::<_, Option<i64>>(7)? {
-                ventas
-                    .last_mut()
-                    .expect("venta recién insertada")
-                    .items
-                    .push(VentaItem {
-                        producto_id,
-                        cantidad: row.get(8)?,
-                        precio_unitario: row.get(9)?,
-                    });
-            }
-        }
-        Ok(ventas)
+    fn listar_ventas_rango(&self, desde: &str, hasta: &str) -> AppResult<Vec<Venta>> {
+        let conn = self.db.conn.lock().expect("lock");
+        consultar_ventas(
+            &conn,
+            "WHERE (?1 = '' OR date(v.hora, 'localtime') >= ?1) \
+               AND (?2 = '' OR date(v.hora, 'localtime') <= ?2)",
+            params![desde, hasta],
+        )
     }
 
     fn obtener_items_venta(&self, venta_id: i64) -> AppResult<Vec<VentaItem>> {
@@ -420,7 +443,7 @@ mod tests {
     fn crear_producto(p: &ProductoSqlite, id_seed: i64) -> crate::domain::producto::Producto {
         p.crear_producto(&NuevoProducto {
             nombre: format!("Producto {id_seed}"),
-            barcode: Some(format!("7790000000{id_seed:0>3}")),
+            barcodes: vec![format!("7790000000{id_seed:0>3}")],
             precio_venta: 1500,
             precio_costo: Some(800),
             stock_inicial: 10,
@@ -555,6 +578,67 @@ mod tests {
 
         let con_dos = del_dia.iter().find(|v| v.items.len() == 2).unwrap();
         assert_eq!(con_dos.items.iter().map(|i| i.cantidad).sum::<i64>(), 3);
+    }
+
+    #[test]
+    fn listar_ventas_rango_filtra_por_fechas_locales() {
+        let (ventas, productos) = setup();
+        let p1 = crear_producto(&productos, 1);
+        let venta = |precio: i64| {
+            ventas
+                .crear_venta_transaccional(&nueva_venta(vec![VentaItem {
+                    producto_id: p1.id,
+                    cantidad: 1,
+                    precio_unitario: precio,
+                }]))
+                .unwrap()
+        };
+        let v1 = venta(100);
+        let v2 = venta(200);
+        let v3 = venta(300);
+
+        // Guardamos horas UTC equivalentes a mediodía local de cada día para
+        // que el test sea estable en cualquier zona horaria.
+        {
+            let conn = ventas.db.conn.lock().unwrap();
+            for (id, local) in [
+                (v1.id, "2026-01-10T12:00:00"),
+                (v2.id, "2026-01-11T12:00:00"),
+                (v3.id, "2026-01-12T12:00:00"),
+            ] {
+                conn.execute(
+                    "UPDATE ventas SET hora = strftime('%Y-%m-%dT%H:%M:%SZ', ?1, 'utc') WHERE id = ?2",
+                    params![local, id],
+                )
+                .unwrap();
+            }
+        }
+
+        let ids = |lista: Vec<Venta>| lista.into_iter().map(|v| v.id).collect::<Vec<_>>();
+        assert_eq!(
+            ids(ventas
+                .listar_ventas_rango("2026-01-10", "2026-01-11")
+                .unwrap()),
+            vec![v2.id, v1.id]
+        );
+        assert_eq!(
+            ids(ventas
+                .listar_ventas_rango("2026-01-11", "2026-01-11")
+                .unwrap()),
+            vec![v2.id]
+        );
+        assert_eq!(
+            ids(ventas.listar_ventas_rango("2026-01-11", "").unwrap()),
+            vec![v3.id, v2.id]
+        );
+        assert_eq!(
+            ids(ventas.listar_ventas_rango("", "2026-01-10").unwrap()),
+            vec![v1.id]
+        );
+        assert_eq!(
+            ids(ventas.listar_ventas_rango("", "").unwrap()),
+            vec![v3.id, v2.id, v1.id]
+        );
     }
 
     #[test]

@@ -54,6 +54,21 @@ pub fn listar_ventas_dia(db: State<'_, DbConn>, fecha: String) -> Result<Vec<Ven
         .map_err(|e| e.to_string())
 }
 
+/// Lista las ventas en un rango de fechas locales (`YYYY-MM-DD`), inclusive.
+/// Un extremo vacío significa sin límite en ese lado.
+#[tauri::command(rename_all = "snake_case")]
+pub fn listar_ventas_rango(
+    db: State<'_, DbConn>,
+    desde: String,
+    hasta: String,
+) -> Result<Vec<Venta>, String> {
+    let venta_repo = VentaSqlite::new(db.inner().clone());
+    let producto_repo = ProductoSqlite::new(db.inner().clone());
+    VentaService::new(venta_repo, producto_repo)
+        .listar_ventas_rango(&desde, &hasta)
+        .map_err(|e| e.to_string())
+}
+
 /// Registra una devolución y repone el stock de los ítems devueltos.
 #[tauri::command(rename_all = "snake_case")]
 pub fn registrar_devolucion(

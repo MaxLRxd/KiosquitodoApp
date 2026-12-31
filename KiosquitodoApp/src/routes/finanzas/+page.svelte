@@ -375,7 +375,7 @@
 					onclick={() => (tipo = t.valor)}
 					class="rounded-lg px-3 py-1.5 text-xs font-bold transition {tipo === t.valor
 						? 'bg-white text-slate-900 shadow-sm'
-						: 'text-slate-500 hover:text-slate-800'}"
+						: 'text-slate-600 hover:text-slate-800'}"
 				>
 					{t.etiqueta}
 				</button>
@@ -413,14 +413,14 @@
 		</div>
 
 		{#if resumen}
-			<p class="text-xs font-semibold uppercase tracking-wide text-slate-500">
+			<p class="text-xs font-semibold uppercase tracking-wide text-slate-600">
 				{etiquetaPeriodo(tipo, { inicio: resumen.inicio, fin: resumen.fin })}
 			</p>
 		{/if}
 	</div>
 
 	{#if cargando}
-		<div class="card mt-5 flex items-center gap-2 p-6 text-sm text-slate-500">
+		<div class="card mt-5 flex items-center gap-2 p-6 text-sm text-slate-600">
 			<span class="h-2 w-2 animate-pulse-soft rounded-full bg-indigo-500"></span>
 			Calculando finanzas…
 		</div>
@@ -452,12 +452,12 @@
 
 				<div class="mt-4 rounded-xl border border-slate-200 bg-slate-50 px-3 py-3">
 					<div class="flex flex-wrap items-center justify-between gap-2">
-						<p class="text-xs font-bold uppercase tracking-wide text-slate-500">
+						<p class="text-xs font-bold uppercase tracking-wide text-slate-600">
 							Neto real ingresado
 						</p>
 						{#if resumen.diferencia_total !== null}
 							<span class="flex items-center gap-2">
-								<span class="text-[10px] font-bold uppercase tracking-wide text-slate-500">
+								<span class="text-[10px] font-bold uppercase tracking-wide text-slate-600">
 									Diferencia
 								</span>
 								<span
@@ -500,13 +500,13 @@
 						<p class="mt-1 text-lg font-bold text-slate-900">
 							{formatearPesos(resumen.total_real)}
 						</p>
-						<p class="text-xs text-slate-500">
+						<p class="text-xs text-slate-600">
 							Efectivo {formatearPesos(resumen.efectivo_real ?? 0)} · MP {formatearPesos(
 								resumen.mp_real ?? 0
 							)}
 						</p>
 					{:else}
-						<p class="mt-2 text-xs text-slate-500">
+						<p class="mt-2 text-xs text-slate-600">
 							{#if resumen.efectivo_real !== null || resumen.mp_real !== null}
 								Hay un solo saldo real cargado: se compara ese medio. El total real y su
 								diferencia aparecen cuando se cargan ambos.
@@ -642,7 +642,7 @@
 						<tr>
 							<td>
 								Comisiones MP
-								<span class="ml-1 text-[11px] font-normal text-slate-400">
+								<span class="ml-1 text-[11px] font-normal text-slate-600">
 									(MP neto acreditado: {formatearPesos(resumen.mp_acreditado)})
 								</span>
 							</td>
@@ -657,7 +657,7 @@
 						<tr>
 							<td>
 								Pagos de fiados
-								<span class="ml-1 text-[11px] font-normal text-slate-400">
+								<span class="ml-1 text-[11px] font-normal text-slate-600">
 									(cobros del período)
 								</span>
 							</td>
@@ -728,7 +728,7 @@
 					</button>
 				</div>
 				{#if egresos.length === 0}
-					<p class="px-4 py-10 text-center text-sm text-slate-400">
+					<p class="px-4 py-10 text-center text-sm text-slate-600">
 						No hay egresos registrados en este período.
 					</p>
 				{:else}
@@ -746,7 +746,7 @@
 						<tbody>
 							{#each egresos as egreso (egreso.id)}
 								<tr>
-									<td class="whitespace-nowrap text-xs text-slate-500">{egreso.fecha}</td>
+									<td class="whitespace-nowrap text-xs text-slate-600">{egreso.fecha}</td>
 									<td class="font-semibold text-slate-800">
 										<div class="flex flex-wrap items-center gap-2">
 											<span>{egreso.detalle}</span>
@@ -755,8 +755,8 @@
 											{/if}
 										</div>
 									</td>
-									<td class="capitalize text-xs text-slate-500">{egreso.categoria}</td>
-									<td class="text-xs text-slate-500">{etiquetaMedio(egreso.medio)}</td>
+									<td class="capitalize text-xs text-slate-600">{egreso.categoria}</td>
+									<td class="text-xs text-slate-600">{etiquetaMedio(egreso.medio)}</td>
 									<td class="text-right font-bold text-slate-900">
 										{formatearPesos(egreso.monto)}
 									</td>
@@ -770,7 +770,7 @@
 												Eliminar
 											</button>
 										{:else}
-											<span class="text-[11px] text-slate-400">Desde Inventario</span>
+											<span class="text-[11px] text-slate-600">Desde Inventario</span>
 										{/if}
 									</td>
 								</tr>
@@ -800,7 +800,7 @@
 			<div class="mb-4">
 				<p class="eyebrow">Salida de caja</p>
 				<h2 id="titulo-nuevo-egreso" class="modal-title mt-1">Nuevo egreso</h2>
-				<p class="mt-1 text-sm text-slate-500">
+				<p class="mt-1 text-sm text-slate-600">
 					Si coincide con una reposición de stock, te avisamos antes de duplicarlo.
 				</p>
 			</div>
@@ -883,7 +883,7 @@
 			<div class="mb-4">
 				<p class="eyebrow">Inventario</p>
 				<h2 id="titulo-reponer-stock" class="modal-title mt-1">Reponer stock</h2>
-				<p class="mt-1 text-sm text-slate-500">
+				<p class="mt-1 text-sm text-slate-600">
 					Suma unidades y, si cargás costo, genera el egreso automático vinculado.
 				</p>
 			</div>

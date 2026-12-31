@@ -28,7 +28,7 @@ fn bd_temporal() -> (DbConn, std::path::PathBuf) {
 fn producto(nombre: &str, barcode: &str, precio: i64, costo: i64, stock: i64) -> NuevoProducto {
     NuevoProducto {
         nombre: nombre.to_string(),
-        barcode: Some(barcode.to_string()),
+        barcodes: vec![barcode.to_string()],
         precio_venta: precio,
         precio_costo: Some(costo),
         stock_inicial: stock,

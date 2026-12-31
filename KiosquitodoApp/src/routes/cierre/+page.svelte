@@ -153,7 +153,7 @@
 			>
 				{cerrada ? 'Caja cerrada' : 'Caja abierta'}
 			</span>
-			<label class="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-slate-500">
+			<label class="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-slate-600">
 				Fecha
 				<input type="date" bind:value={fecha} class="input-compact" />
 			</label>
@@ -161,7 +161,7 @@
 	</div>
 
 	{#if cargandoResumen}
-		<div class="card mt-5 flex items-center gap-2 p-6 text-sm text-slate-500">
+		<div class="card mt-5 flex items-center gap-2 p-6 text-sm text-slate-600">
 			<span class="h-2 w-2 animate-pulse-soft rounded-full bg-indigo-500"></span>
 			Calculando resumen…
 		</div>
@@ -218,7 +218,7 @@
 					</button>
 				{:else}
 					{#if resumen.cantidad_ventas === 0}
-						<span class="text-xs text-slate-400">Sin ventas en la fecha seleccionada.</span>
+						<span class="text-xs text-slate-600">Sin ventas en la fecha seleccionada.</span>
 					{/if}
 					<button
 						onclick={cerrarCajaDia}
@@ -244,7 +244,7 @@
 		{#if cierres.length === 0}
 			<div class="empty-state mt-4">
 				<p class="text-sm font-semibold text-slate-700">Todavía no hay cierres registrados</p>
-				<p class="mt-1 text-xs text-slate-500">
+				<p class="mt-1 text-xs text-slate-600">
 					Cuando cierres la caja del día, el resumen queda guardado en este historial.
 				</p>
 			</div>

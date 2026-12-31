@@ -4,7 +4,7 @@
 //! persistencia al `ProductoRepo` (inversión de dependencias, capa hexagonal).
 
 use crate::domain::producto::{
-    validar_barcode, validar_costo, validar_nuevo_producto, validar_precio, validar_stock,
+    validar_barcodes, validar_costo, validar_nuevo_producto, validar_precio, validar_stock,
     validar_stock_minimo, NuevoProducto, Producto,
 };
 use crate::errors::{AppError, AppResult};
@@ -110,11 +110,7 @@ fn validar_producto_actualizado(p: &Producto) -> AppResult<()> {
             "El nombre del producto no puede estar vacío",
         ));
     }
-    if !validar_barcode(p.barcode.as_deref().unwrap_or("")) {
-        return Err(AppError::negocio(
-            "El código de barras debe tener 8, 12 o 13 dígitos",
-        ));
-    }
+    validar_barcodes(&p.barcodes).map_err(AppError::negocio)?;
     if !validar_precio(p.precio_venta) {
         return Err(AppError::negocio(
             "El precio de venta debe ser mayor a cero (centavos)",
@@ -142,7 +138,7 @@ mod tests {
     use std::sync::Mutex;
 
     /// Mock del repo en memoria que replica las invariantes mínimas de
-    /// `producto_sqlite` (id autoincremental, barcode único, baja lógica).
+    /// `producto_sqlite` (id autoincremental, códigos únicos, baja lógica).
     struct MockProductoRepo {
         productos: Mutex<Vec<Producto>>,
         siguiente_id: Mutex<i64>,
@@ -172,6 +168,7 @@ mod tests {
                 id: *sig,
                 nombre: nombre.to_string(),
                 barcode: Some(barcode.to_string()),
+                barcodes: vec![barcode.to_string()],
                 precio_venta: precio,
                 precio_costo: Some(precio / 2),
                 stock,
@@ -192,7 +189,7 @@ mod tests {
                 .lock()
                 .unwrap()
                 .iter()
-                .find(|p| p.activo && p.barcode.as_deref() == Some(barcode))
+                .find(|p| p.activo && p.barcodes.iter().any(|b| b == barcode))
                 .cloned())
         }
 
@@ -223,7 +220,7 @@ mod tests {
                     p.activo
                         && (f.is_empty()
                             || p.nombre.to_lowercase().contains(&f)
-                            || p.barcode.as_deref().unwrap_or("").contains(&f))
+                            || p.barcodes.iter().any(|b| b.contains(&f)))
                         && categoria_id.map_or(true, |c| p.categoria_id == Some(c))
                 })
                 .cloned()
@@ -237,22 +234,23 @@ mod tests {
         }
 
         fn crear_producto(&self, nuevo: &NuevoProducto) -> AppResult<Producto> {
-            let dup = self
-                .productos
-                .lock()
-                .unwrap()
+            let prods = self.productos.lock().unwrap();
+            let dup = nuevo
+                .barcodes
                 .iter()
-                .any(|p| p.barcode == nuevo.barcode);
+                .any(|b| prods.iter().any(|p| p.barcodes.contains(b)));
             if dup {
                 return Err(AppError::negocio(
                     "Ya existe un producto con ese código de barras",
                 ));
             }
+            drop(prods);
             let mut sig = self.siguiente_id.lock().unwrap();
             let p = Producto {
                 id: *sig,
                 nombre: nuevo.nombre.trim().to_string(),
-                barcode: nuevo.barcode.clone(),
+                barcode: nuevo.barcodes.first().cloned(),
+                barcodes: nuevo.barcodes.clone(),
                 precio_venta: nuevo.precio_venta,
                 precio_costo: nuevo.precio_costo,
                 stock: nuevo.stock_inicial,
@@ -267,8 +265,19 @@ mod tests {
 
         fn actualizar_producto(&self, producto: &Producto) -> AppResult<()> {
             let mut prods = self.productos.lock().unwrap();
+            let dup = producto.barcodes.iter().any(|b| {
+                prods
+                    .iter()
+                    .any(|p| p.id != producto.id && p.barcodes.contains(b))
+            });
+            if dup {
+                return Err(AppError::negocio(
+                    "Ya existe un producto con ese código de barras",
+                ));
+            }
             if let Some(p) = prods.iter_mut().find(|p| p.id == producto.id) {
                 *p = producto.clone();
+                p.barcode = p.barcodes.first().cloned();
                 Ok(())
             } else {
                 Err(AppError::negocio("El producto no existe"))
@@ -318,7 +327,7 @@ mod tests {
     fn nuevo_valido() -> NuevoProducto {
         NuevoProducto {
             nombre: "Coca-Cola 1.5L".to_string(),
-            barcode: Some("7790001234567".to_string()),
+            barcodes: vec!["7790001234567".to_string()],
             precio_venta: 3500,
             precio_costo: Some(2450),
             stock_inicial: 12,
@@ -350,6 +359,59 @@ mod tests {
         svc.crear_producto(&nuevo_valido()).unwrap();
         let err = svc.crear_producto(&nuevo_valido()).unwrap_err();
         assert!(matches!(err, AppError::Negocio(ref m) if m.contains("código de barras")));
+    }
+
+    #[test]
+    fn crear_sin_barcode_es_valido() {
+        let svc = MockProductoRepo::nuevo_del_service();
+        let mut nuevo = nuevo_valido();
+        nuevo.barcodes = Vec::new();
+        let p = svc.crear_producto(&nuevo).unwrap();
+        assert!(p.barcodes.is_empty());
+        assert!(p.barcode.is_none());
+    }
+
+    #[test]
+    fn crear_con_varios_barcodes_y_buscar_por_cualquiera() {
+        let svc = MockProductoRepo::nuevo_del_service();
+        let mut nuevo = nuevo_valido();
+        nuevo.barcodes = vec!["7790001234567".to_string(), "7790001234574".to_string()];
+        let p = svc.crear_producto(&nuevo).unwrap();
+        assert_eq!(p.barcodes.len(), 2);
+        assert_eq!(
+            svc.buscar_por_barcode("7790001234567").unwrap().unwrap().id,
+            p.id
+        );
+        assert_eq!(
+            svc.buscar_por_barcode("7790001234574").unwrap().unwrap().id,
+            p.id
+        );
+    }
+
+    #[test]
+    fn crear_rechaza_barcode_invalido_o_duplicado_en_lista() {
+        let svc = MockProductoRepo::nuevo_del_service();
+        let mut invalido = nuevo_valido();
+        invalido.barcodes = vec!["123".to_string()];
+        assert!(svc.crear_producto(&invalido).is_err());
+
+        let mut duplicado = nuevo_valido();
+        duplicado.barcodes = vec!["7790001234567".to_string(), "7790001234567".to_string()];
+        let err = svc.crear_producto(&duplicado).unwrap_err();
+        assert!(matches!(err, AppError::Negocio(ref m) if m.contains("repetir")));
+    }
+
+    #[test]
+    fn actualizar_rechaza_barcode_de_otro_producto() {
+        let repo = MockProductoRepo::nuevo();
+        repo.insertar_directo("A", "7790000000011", 100, 1);
+        let b = repo.insertar_directo("B", "7790000000028", 100, 1);
+        let svc = ProductoService::new(repo);
+
+        let mut editado = b.clone();
+        editado.barcodes = vec!["7790000000011".to_string()];
+        let err = svc.actualizar_producto(&editado).unwrap_err();
+        assert!(matches!(err, AppError::Negocio(_)));
     }
 
     #[test]

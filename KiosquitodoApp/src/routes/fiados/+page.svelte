@@ -458,7 +458,7 @@
 						/>
 					</label>
 				</div>
-				<p class="-mt-2 text-[11px] leading-relaxed text-slate-500">
+				<p class="-mt-2 text-[11px] leading-relaxed text-slate-600">
 					Se calcula con el precio de venta × cantidad; podés corregirlo si acordaste otro
 					importe.
 				</p>
@@ -479,21 +479,21 @@
 				<div>
 					<p class="eyebrow">Vista previa</p>
 					<h2 class="card-title mt-1">Personas</h2>
-					<p class="mt-1 text-xs text-slate-500">
+					<p class="mt-1 text-xs text-slate-600">
 						Clic en una persona para desplegar sus fiados y pagos.
 					</p>
 				</div>
 			</div>
 
 			{#if cargando}
-				<div class="mt-6 flex items-center gap-2 text-sm text-slate-500">
+				<div class="mt-6 flex items-center gap-2 text-sm text-slate-600">
 					<span class="h-2 w-2 animate-pulse-soft rounded-full bg-indigo-500"></span>
 					Cargando fiados…
 				</div>
 			{:else if grupos.length === 0}
 				<div class="empty-state mt-5">
 					<p class="text-sm font-semibold text-slate-700">Todavía no hay fiados</p>
-					<p class="mt-1 max-w-sm text-xs text-slate-500">
+					<p class="mt-1 max-w-sm text-xs text-slate-600">
 						Cargá el primero con el formulario de la izquierda. Podés anotar varias compras a
 						nombre de la misma persona.
 					</p>
@@ -518,7 +518,7 @@
 									<span class="block truncate text-sm font-bold text-slate-900">
 										{grupo.persona}
 									</span>
-									<span class="block text-xs text-slate-500">
+									<span class="block text-xs text-slate-600">
 										{grupo.cantidad} {grupo.cantidad === 1 ? 'fiado' : 'fiados'}
 										{#if grupo.pagado > 0}
 											· Pagado {formatearPesos(grupo.pagado)}
@@ -526,7 +526,7 @@
 									</span>
 								</span>
 								<span class="text-right">
-									<span class="block text-[10px] font-bold uppercase tracking-wide text-slate-400">
+									<span class="block text-[10px] font-bold uppercase tracking-wide text-slate-600">
 										{grupo.saldo > 0 ? 'Debe' : 'Al día'}
 									</span>
 									<span
@@ -538,7 +538,7 @@
 									</span>
 								</span>
 								<span
-									class="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-slate-100 text-xs font-bold text-slate-500"
+									class="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-slate-100 text-xs font-bold text-slate-600"
 									aria-hidden="true"
 								>
 									{abierta ? '−' : '+'}
@@ -575,7 +575,7 @@
 									{:else}
 										<div class="mb-2 flex flex-wrap items-center justify-between gap-2 px-1">
 											{#if grupo.pagado > 0}
-												<p class="text-[11px] text-slate-500">
+												<p class="text-[11px] text-slate-600">
 													Total fiado {formatearPesos(grupo.total)} · Total pagado {formatearPesos(
 														grupo.pagado
 													)}
@@ -611,7 +611,7 @@
 														<p class="text-sm font-bold text-slate-900">
 															{item.fiado.producto_nombre}
 														</p>
-														<p class="mt-0.5 text-xs text-slate-500">
+														<p class="mt-0.5 text-xs text-slate-600">
 															{item.fiado.cantidad}
 															{item.fiado.cantidad === 1 ? 'unidad' : 'unidades'} · {item.fiado
 																.fecha}
@@ -632,7 +632,7 @@
 												</div>
 
 												{#if item.fiado.pagado > 0}
-													<p class="mt-2 text-[11px] text-slate-500">
+													<p class="mt-2 text-[11px] text-slate-600">
 														Pagado: {formatearPesos(item.fiado.pagado)}
 													</p>
 												{/if}
@@ -641,7 +641,7 @@
 													<ul class="mt-2 space-y-1 border-t border-slate-100 pt-2">
 														{#each item.pagos as pago (pago.id)}
 															<li
-																class="flex items-center justify-between gap-2 text-[11px] text-slate-500"
+																class="flex items-center justify-between gap-2 text-[11px] text-slate-600"
 															>
 																<span
 																	>Pago del {pago.fecha} · {pago.medio === 'mercado_pago'
@@ -704,7 +704,7 @@
 			<div class="mb-4">
 				<p class="eyebrow">Fiados</p>
 				<h2 id="titulo-pago-fiado" class="modal-title mt-1">Registrar pago</h2>
-				<p class="mt-1 text-sm text-slate-500">
+				<p class="mt-1 text-sm text-slate-600">
 					{pagoFiado.fiado.persona} · {pagoFiado.fiado.producto_nombre} · Saldo pendiente {formatearPesos(
 						pagoFiado.fiado.saldo
 					)}
@@ -740,7 +740,7 @@
 						<option value="mercado_pago">Mercado Pago</option>
 					</select>
 				</label>
-				<p class="text-[11px] leading-relaxed text-slate-500">
+				<p class="text-[11px] leading-relaxed text-slate-600">
 					Podés ingresar un pago parcial; el saldo baja automáticamente. El máximo es {formatearPesos(
 						pagoFiado.fiado.saldo
 					)}. El medio elegido se integra con Cierre de caja y Finanzas.
@@ -780,7 +780,7 @@
 			<div class="mb-4">
 				<p class="eyebrow">Personas</p>
 				<h2 id="titulo-unificar-persona" class="modal-title mt-1">Unificar persona</h2>
-				<p class="mt-1 text-sm text-slate-500">
+				<p class="mt-1 text-sm text-slate-600">
 					Uní alias o nombres duplicados para que todos los fiados queden en una sola cuenta.
 				</p>
 			</div>

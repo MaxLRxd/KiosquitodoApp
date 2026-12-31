@@ -7,6 +7,7 @@ function producto(id: number, nombre: string, precioVenta = 1000, stock = 10): P
 		id,
 		nombre,
 		barcode: null,
+		barcodes: [],
 		precio_venta: precioVenta,
 		precio_costo: 700,
 		stock,

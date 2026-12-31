@@ -9,6 +9,7 @@ import {
 	mockBuscarProductoPorBarcode,
 	mockCajaEstaCerrada,
 	mockCerrarCaja,
+	crearVentaMock,
 	mockCrearCategoria,
 	mockCrearFiado,
 	mockCrearFiados,
@@ -70,6 +71,19 @@ describe('mock: buscar producto por barcode', () => {
 		tiendaMock.productos[0].activo = false;
 		expect(mockBuscarProductoPorBarcode('7790000000016')).toBeNull();
 	});
+
+	it('resuelve al mismo producto por cualquiera de sus códigos', () => {
+		const porPrimero = mockBuscarProductoPorBarcode('7790000000016');
+		const porSegundo = mockBuscarProductoPorBarcode('7790000000054');
+		expect(porPrimero?.nombre).toBe('Coca-Cola 500ml');
+		expect(porSegundo?.id).toBe(porPrimero?.id);
+		expect(porSegundo?.barcodes).toHaveLength(2);
+	});
+
+	it('no encuentra nada si el código está vacío', () => {
+		expect(mockBuscarProductoPorBarcode('')).toBeNull();
+		expect(mockBuscarProductoPorBarcode('   ')).toBeNull();
+	});
 });
 
 describe('mock: listar productos', () => {
@@ -97,6 +111,11 @@ describe('mock: listar productos', () => {
 		tiendaMock.productos[1].activo = false;
 		const resultados = mockListarProductos('', null, 50, 0);
 		expect(resultados.some((p) => p.id === 2)).toBe(false);
+	});
+
+	it('filtra por un código secundario', () => {
+		const resultados = mockListarProductos('7790000000054', null, 50, 0);
+		expect(resultados.map((p) => p.nombre)).toEqual(['Coca-Cola 500ml']);
 	});
 });
 
@@ -216,7 +235,7 @@ describe('mock: CRUD de productos', () => {
 	function nuevo(overrides: Partial<NuevoProducto> = {}): NuevoProducto {
 		return {
 			nombre: 'Chocolate 70g',
-			barcode: '7791112223334',
+			barcodes: ['7791112223334'],
 			precio_venta: 150000,
 			precio_costo: 105000,
 			stock_inicial: 8,
@@ -236,7 +255,7 @@ describe('mock: CRUD de productos', () => {
 
 	it('rechaza datos inválidos por cada regla', () => {
 		expect(() => mockCrearProducto(nuevo({ nombre: '  ' }))).toThrow(/nombre/);
-		expect(() => mockCrearProducto(nuevo({ barcode: '123' }))).toThrow(/barras/);
+		expect(() => mockCrearProducto(nuevo({ barcodes: ['123'] }))).toThrow(/barras/);
 		expect(() => mockCrearProducto(nuevo({ precio_venta: 0 }))).toThrow(/precio de venta/);
 		expect(() => mockCrearProducto(nuevo({ precio_costo: -1 }))).toThrow(/precio de costo/);
 		expect(() => mockCrearProducto(nuevo({ stock_inicial: -2 }))).toThrow(/stock inicial/);
@@ -246,6 +265,34 @@ describe('mock: CRUD de productos', () => {
 	it('rechaza barcode duplicado', () => {
 		mockCrearProducto(nuevo());
 		expect(() => mockCrearProducto(nuevo({ nombre: 'Otro' }))).toThrow(/código de barras/);
+	});
+
+	it('crea sin códigos de barras', () => {
+		const creado = mockCrearProducto(nuevo({ nombre: 'Sin código', barcodes: [] }));
+		expect(creado.barcode).toBeNull();
+		expect(creado.barcodes).toEqual([]);
+		expect(mockBuscarProductoPorBarcode('')).toBeNull();
+	});
+
+	it('crea con varios códigos y los resuelve todos', () => {
+		const creado = mockCrearProducto(
+			nuevo({ nombre: 'Masitas', barcodes: ['7791112223334', '7791112223341'] })
+		);
+		expect(creado.barcodes).toHaveLength(2);
+		expect(creado.barcode).toBe('7791112223334');
+		expect(mockBuscarProductoPorBarcode('7791112223341')?.id).toBe(creado.id);
+	});
+
+	it('rechaza un código duplicado dentro del mismo producto o en otro', () => {
+		expect(() =>
+			mockCrearProducto(
+				nuevo({ barcodes: ['7791112223334', '7791112223334'] })
+			)
+		).toThrow(/repetir/);
+		const creado = mockCrearProducto(nuevo());
+		expect(() =>
+			mockActualizarProducto({ ...creado, barcodes: ['7790000000016'] })
+		).toThrow(/código de barras/);
 	});
 
 	it('actualiza campos editables conservando el id', () => {
@@ -516,7 +563,7 @@ describe('mock: sistema (rutas y backup)', () => {
 
 	it('crear_backup_manual devuelve una ruta simulada con fecha', async () => {
 		const ruta = await ejecutarMock<string>('crear_backup_manual');
-		expect(ruta).toMatch(/^mock:\/\/KioscoBackups\/kiosco_\d{14}\.db$/);
+		expect(ruta).toMatch(/^mock:\/\/CopiasKiosco\/kiosco_\d{14}\.db$/);
 	});
 });
 
@@ -527,7 +574,7 @@ describe('mock: preferencias', () => {
 			sync_intervalo_minutos: 15,
 			inactividad_minutos: 5,
 			sonidos_activos: true,
-			backup_dir: 'mock://KioscoBackups',
+			backup_dir: 'mock://CopiasKiosco',
 			actualizaciones_url:
 				'https://github.com/MaxLRxd/KiosquitodoApp/releases/latest/download/latest.json',
 			actualizaciones_auto: true
@@ -557,7 +604,7 @@ describe('mock: preferencias', () => {
 					sync_intervalo_minutos: 0,
 					inactividad_minutos: 5,
 					sonidos_activos: true,
-					backup_dir: 'mock://KioscoBackups',
+					backup_dir: 'mock://CopiasKiosco',
 					actualizaciones_url: '',
 					actualizaciones_auto: true
 				}
@@ -573,7 +620,7 @@ describe('mock: actualizaciones', () => {
 				sync_intervalo_minutos: 15,
 				inactividad_minutos: 5,
 				sonidos_activos: true,
-				backup_dir: 'mock://KioscoBackups',
+				backup_dir: 'mock://CopiasKiosco',
 				actualizaciones_url: 'https://updates.example.com/latest.json',
 				actualizaciones_auto: false
 			}
@@ -647,7 +694,7 @@ describe('mock: token MP y carpeta de backups', () => {
 
 	it('seleccionar_carpeta_backups devuelve una ruta simulada', async () => {
 		const carpeta = await ejecutarMock<string | null>('seleccionar_carpeta_backups');
-		expect(carpeta).toBe('mock://BackupsElegidos');
+		expect(carpeta).toBe('mock://CopiasElegidas');
 	});
 
 	it('el backup manual usa la carpeta configurada', async () => {
@@ -1501,5 +1548,64 @@ describe('mock: personas y fiados', () => {
 				medio: 'tarjeta' as never
 			})
 		).toThrow(/efectivo o mercado_pago/);
+	});
+});
+
+describe('mock: exportaciones y carpeta de copias', () => {
+	it('listar_ventas_rango filtra por día local inclusivo y ordena más recientes primero', async () => {
+		tiendaMock.ventas.push(
+			crearVentaMock({ id: 1, items: [], total: 100, hora: '2026-09-10T10:00:00' }),
+			crearVentaMock({ id: 2, items: [], total: 200, hora: '2026-09-11T10:00:00' }),
+			crearVentaMock({ id: 3, items: [], total: 300, hora: '2026-09-12T10:00:00' })
+		);
+		const ids = async (desde: string, hasta: string) =>
+			(await ejecutarMock<{ id: number }[]>('listar_ventas_rango', { desde, hasta })).map(
+				(v) => v.id
+			);
+
+		expect(await ids('2026-09-11', '2026-09-12')).toEqual([3, 2]);
+		expect(await ids('', '2026-09-10')).toEqual([1]);
+		expect(await ids('2026-09-11', '')).toEqual([3, 2]);
+		expect(await ids('', '')).toEqual([3, 2, 1]);
+		await expect(ids('12/09/2026', '')).rejects.toThrow(/YYYY-MM-DD/);
+		await expect(ids('2026-09-12', '2026-09-10')).rejects.toThrow(/posterior/);
+	});
+
+	it('listar_pagos_mp filtra por fecha local y valida el rango', async () => {
+		tiendaMock.pagosMp.push(
+			{
+				id: 1,
+				mp_id: 'p1',
+				estado: 'approved',
+				fecha_aprobacion: '2026-09-10T12:00:00',
+				monto: 1000,
+				monto_neto: 900,
+				descripcion: null,
+				venta_id: null,
+				conciliado: false
+			},
+			{
+				id: 2,
+				mp_id: 'p2',
+				estado: 'approved',
+				fecha_aprobacion: '2026-09-12T12:00:00',
+				monto: 2000,
+				monto_neto: 1800,
+				descripcion: null,
+				venta_id: null,
+				conciliado: false
+			}
+		);
+		const ids = async (desde: string, hasta: string) =>
+			(await ejecutarMock<{ id: number }[]>('listar_pagos_mp', { desde, hasta })).map((p) => p.id);
+
+		expect(await ids('2026-09-11', '2026-09-12')).toEqual([2]);
+		expect(await ids('', '2026-09-10')).toEqual([1]);
+		expect(await ids('', '')).toEqual([2, 1]);
+		await expect(ids('2026-09-13', '2026-09-10')).rejects.toThrow(/posterior/);
+	});
+
+	it('abrir_carpeta_backups avisa que solo está disponible en la app de escritorio', () => {
+		expect(() => ejecutarMock('abrir_carpeta_backups')).toThrow(/app de escritorio/);
 	});
 });

@@ -230,7 +230,7 @@ mod tests {
     ) -> crate::domain::producto::Producto {
         p.crear_producto(&NuevoProducto {
             nombre: nombre.to_string(),
-            barcode: None,
+            barcodes: Vec::new(),
             precio_venta: precio,
             precio_costo: Some(precio / 2),
             stock_inicial: 100,
@@ -416,6 +416,7 @@ mod tests {
             .upsert_pago(&crate::domain::pago::PagoMp {
                 id: 0,
                 mp_id: "delta_test".to_string(),
+                estado: "approved".to_string(),
                 fecha_aprobacion: Some(chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()),
                 monto: 1500,
                 monto_neto: Some(1500),

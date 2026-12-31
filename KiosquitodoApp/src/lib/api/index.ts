@@ -323,9 +323,9 @@ export function listarReposiciones(limite = 50): Promise<Reposicion[]> {
 	return ejecutar<Reposicion[]>('listar_reposiciones', { limite });
 }
 
-export function revertirReposicion(movimientoStockId: number): Promise<ResultadoReversionReposicion> {
+export function revertirReposicion(movimiento_stock_id: number): Promise<ResultadoReversionReposicion> {
 	return ejecutar<ResultadoReversionReposicion>('revertir_reposicion', {
-		movimiento_stock_id: movimientoStockId
+		movimiento_stock_id: movimiento_stock_id
 	});
 }
 

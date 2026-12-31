@@ -71,6 +71,9 @@
 	let paginas = $derived(Math.max(1, Math.ceil(productos.length / TAM_PAGINA)));
 	let paginados = $derived(productos.slice((pagina - 1) * TAM_PAGINA, pagina * TAM_PAGINA));
 
+	let productoABaja = $state<Producto | null>(null);
+	let dandoDeBaja = $state(false);
+
 	function aPesos(centavos: number): string {
 		return String(centavos / 100).replace('.', ',');
 	}
@@ -398,15 +401,19 @@
 		}
 	}
 
-	async function eliminar(p: Producto): Promise<void> {
-		const ok = window.confirm(`¿Dar de baja «${p.nombre}»? La venta conserva su historial.`);
-		if (!ok) return;
+	async function confirmarBaja(): Promise<void> {
+		if (!productoABaja || dandoDeBaja) return;
+		const p = productoABaja;
+		dandoDeBaja = true;
 		try {
 			await eliminarProducto(p.id);
 			notificar(`Producto «${p.nombre}» dado de baja`, 'info');
+			productoABaja = null;
 			await cargar();
 		} catch (e) {
 			notificar(e, 'error', true);
+		} finally {
+			dandoDeBaja = false;
 		}
 	}
 
@@ -546,7 +553,7 @@
 											Stock
 										</button>
 										<button
-											onclick={() => eliminar(p)}
+											onclick={() => (productoABaja = p)}
 											class="btn-sm rounded-lg border border-rose-200 bg-white text-rose-600 transition hover:bg-rose-50"
 										>
 											Baja
@@ -619,7 +626,7 @@
 				<div>
 					<p class="label">Códigos de barras (opcional)</p>
 					<p class="mt-0.5 text-xs leading-relaxed text-slate-600">
-						EAN-8, UPC-A o EAN-13 (8, 12 o 13 dígitos). Podés agregar varios: cualquiera de
+						Podés agregar varios: cualquiera de
 						ellos sirve para escanear el producto.
 					</p>
 					<div class="mt-2 flex gap-2">
@@ -671,12 +678,12 @@
 				</div>
 				<div class="grid grid-cols-2 gap-3">
 					<label class="label">
-						Precio de venta ($) *
-						<input bind:value={fPrecioVenta} type="text" inputmode="decimal" class="input" />
-					</label>
-					<label class="label">
 						Precio de costo ($)
 						<input bind:value={fPrecioCosto} type="text" inputmode="decimal" class="input" />
+					</label>
+					<label class="label">
+						Precio de venta ($) *
+						<input bind:value={fPrecioVenta} type="text" inputmode="decimal" class="input" />
 					</label>
 				</div>
 				<div class="grid grid-cols-2 gap-3">
@@ -783,26 +790,6 @@
 				class="space-y-4"
 			>
 				<label class="label">
-					Escanear código de barras
-					<input
-						bind:this={inputEscaneo}
-						bind:value={codigoEscaneo}
-						type="text"
-						inputmode="numeric"
-						placeholder="Escaneá o escribí el código"
-						class="input"
-						onkeydown={(e) => {
-							if (e.key === 'Enter') {
-								e.preventDefault();
-								void manejarEnterEscaneo();
-							}
-						}}
-					/>
-				</label>
-				<p class="text-xs text-slate-600">
-					Escaneá otro código para cambiar de producto.
-				</p>
-				<label class="label">
 					Stock nuevo *
 					<input bind:value={sNuevo} type="number" min="0" class="input" />
 				</label>
@@ -871,26 +858,6 @@
 				}}
 				class="space-y-4"
 			>
-				<label class="label">
-					Escanear código de barras
-					<input
-						bind:this={inputEscaneo}
-						bind:value={codigoEscaneo}
-						type="text"
-						inputmode="numeric"
-						placeholder="Escaneá o escribí el código"
-						class="input"
-						onkeydown={(e) => {
-							if (e.key === 'Enter') {
-								e.preventDefault();
-								void manejarEnterEscaneo();
-							}
-						}}
-					/>
-				</label>
-				<p class="text-xs text-slate-600">
-					Escaneá otro código para cambiar de producto.
-				</p>
 				<div class="grid grid-cols-2 gap-3">
 					<label class="label">
 						Cantidad *
@@ -1018,6 +985,42 @@
 			<div class="mt-4 flex justify-end">
 				<button type="button" onclick={() => (modalReposiciones = false)} class="btn-secondary">
 					Cerrar
+				</button>
+			</div>
+		</div>
+	</div>
+{/if}
+
+{#if productoABaja}
+	<div class="modal-overlay">
+		<button
+			type="button"
+			aria-label="Cerrar"
+			class="absolute inset-0"
+			onclick={() => (productoABaja = null)}
+		></button>
+		<div
+			class="modal-panel max-w-sm"
+			role="alertdialog"
+			aria-modal="true"
+			aria-labelledby="titulo-baja"
+			aria-describedby="texto-baja"
+		>
+			<h2 id="titulo-baja" class="modal-title">¿Dar de baja el producto?</h2>
+			<p id="texto-baja" class="mt-2 text-sm text-slate-600">
+				Vas a dar de baja «{productoABaja.nombre}». La venta conserva su historial.
+			</p>
+			<div class="mt-5 flex justify-end gap-2">
+				<button type="button" onclick={() => (productoABaja = null)} class="btn-secondary">
+					Cancelar
+				</button>
+				<button
+					type="button"
+					onclick={() => void confirmarBaja()}
+					disabled={dandoDeBaja}
+					class="rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+				>
+					{dandoDeBaja ? 'Dando de baja…' : 'Dar de baja'}
 				</button>
 			</div>
 		</div>

@@ -369,16 +369,7 @@
 			<h1 class="page-title mt-1">Fiados</h1>
 			<p class="page-subtitle">Registrá lo que cada persona debe y seguí el saldo pendiente.</p>
 		</div>
-		<div class="flex flex-wrap items-center gap-2">
-			<button
-				type="button"
-				class="btn-ghost btn-sm"
-				disabled={personasCatalogo.length < 2}
-				onclick={() => abrirUnificar()}
-			>
-				Unificar persona
-			</button>
-		</div>
+		
 	</div>
 
 	<div class="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -482,6 +473,16 @@
 					<p class="mt-1 text-xs text-slate-600">
 						Clic en una persona para desplegar sus fiados y pagos.
 					</p>
+					<div class="flex flex-wrap items-center gap-2">
+						<button
+							type="button"
+							class="btn-ghost btn-sm"
+							disabled={personasCatalogo.length < 2}
+							onclick={() => abrirUnificar()}
+						>
+							Unificar persona
+						</button>
+					</div>
 				</div>
 			</div>
 

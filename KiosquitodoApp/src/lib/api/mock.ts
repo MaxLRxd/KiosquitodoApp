@@ -1377,10 +1377,10 @@ export function mockListarReposiciones(limite = 50): Reposicion[] {
 }
 
 export function mockRevertirReposicion(
-	movimientoStockId: number
+	movimiento_stock_id: number
 ): ResultadoReversionReposicion {
 	const indice = tiendaMock.reposiciones.findIndex(
-		(r) => r.movimiento_stock_id === movimientoStockId
+		(r) => r.movimiento_stock_id === movimiento_stock_id
 	);
 	if (indice < 0) throw new Error('La reposición no existe');
 	const reposicion = tiendaMock.reposiciones[indice];
@@ -1396,7 +1396,7 @@ export function mockRevertirReposicion(
 	tiendaMock.egresos = tiendaMock.egresos.filter((e) => e.id !== reposicion.egreso_id);
 	tiendaMock.reposiciones = tiendaMock.reposiciones.filter((_, i) => i !== indice);
 	return {
-		movimiento_stock_id: movimientoStockId,
+		movimiento_stock_id: movimiento_stock_id,
 		stock_nuevo: producto.stock,
 		egreso_eliminado: reposicion.egreso_id !== null
 	};

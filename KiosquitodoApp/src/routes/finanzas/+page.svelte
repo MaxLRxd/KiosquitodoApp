@@ -6,7 +6,6 @@
 		guardarSaldoPeriodo,
 		listarEgresosPeriodo,
 		listarProductos,
-		reponerStock,
 		resumenFinanzas
 	} from '$lib/api';
 	import { mensajeError, notificar } from '$lib/stores/app.svelte';
@@ -25,7 +24,6 @@
 		MedioEgreso,
 		NuevoEgreso,
 		Producto,
-		ReposicionStock,
 		ResumenFinanzas,
 		SaldoPeriodo,
 		TipoPeriodo
@@ -70,16 +68,7 @@
 	let fMedio = $state<MedioEgreso>('efectivo');
 	let guardandoEgreso = $state(false);
 
-	// Reposición de stock (prueba aislada del egreso automático).
-	let modalReposicion = $state(false);
-	let rProductoId = $state('');
-	let rCantidad = $state('1');
-	let rCosto = $state('');
-	let rDetalle = $state('');
-	let rFecha = $state(fechaLocalIso(new Date()));
-	let rMedio = $state<MedioEgreso>('efectivo');
-	let rSinCosto = $state(false);
-	let reponiendo = $state(false);
+
 
 	// Variables NO reactivas: se usan solo para coordinar cargas y no deben
 	// crear dependencias dentro del `$effect` (si fueran `$state`, el
@@ -261,69 +250,6 @@
 		}
 	}
 
-	async function abrirReposicion(): Promise<void> {
-		rProductoId = productos[0] ? String(productos[0].id) : '';
-		rCantidad = '1';
-		rCosto = '';
-		rDetalle = '';
-		rFecha = referencia;
-		rMedio = 'efectivo';
-		rSinCosto = false;
-		modalReposicion = true;
-		await tick();
-		productoReposicionInput?.focus();
-	}
-
-	async function confirmarReposicion(): Promise<void> {
-		if (reponiendo) return;
-		if (!fechaValida(rFecha, 'La fecha de la reposición')) return;
-		const costo = leerMonto(rCosto, 'El costo unitario', true);
-		if (!costo.valido) return;
-		const productoId = Number(rProductoId);
-		const cantidad = Number(rCantidad);
-		if (!productoId) {
-			notificar('Elegí un producto para reponer', 'warn', true);
-			return;
-		}
-		if (!Number.isInteger(cantidad) || cantidad <= 0) {
-			notificar('La cantidad debe ser un entero mayor a cero', 'warn', true);
-			return;
-		}
-		if (rDetalle.trim() === '') {
-			notificar('Indicá un proveedor o detalle de la reposición', 'warn', true);
-			return;
-		}
-		if ((costo.centavos ?? 0) === 0 && !rSinCosto) {
-			notificar('Confirmá que esta reposición no genera egreso', 'warn', true);
-			return;
-		}
-		const datos: ReposicionStock = {
-			producto_id: productoId,
-			cantidad,
-			costo_unitario: costo.centavos ?? 0,
-			detalle: rDetalle.trim(),
-			fecha: rFecha,
-			medio: rMedio,
-			operador: null,
-			confirmar_sin_costo: (costo.centavos ?? 0) === 0 && rSinCosto
-		};
-		reponiendo = true;
-		try {
-			const resultado = await reponerStock(datos);
-			notificar(
-				resultado.egreso
-					? `Stock repuesto (${resultado.stock_nuevo}). Egreso automático por ${formatearPesos(resultado.egreso.monto)}.`
-					: `Stock repuesto (${resultado.stock_nuevo}) sin egreso: costo 0.`,
-				'success'
-			);
-			modalReposicion = false;
-			await Promise.all([cargar(), cargarProductos()]);
-		} catch (err) {
-			notificar(mensajeError(err), 'error', true);
-		} finally {
-			reponiendo = false;
-		}
-	}
 
 	function etiquetaMedio(medio: MedioEgreso): string {
 		return medio === 'efectivo' ? 'Efectivo' : 'Mercado Pago';
@@ -363,7 +289,6 @@
 				Ingresos, egresos y saldo del período. Podés ingresar el neto real para contrastar.
 			</p>
 		</div>
-		<button onclick={abrirReposicion} class="btn-secondary">Reponer stock</button>
 	</div>
 
 	<div class="card mt-5 flex flex-wrap items-center justify-between gap-3 p-4">
@@ -750,9 +675,6 @@
 									<td class="font-semibold text-slate-800">
 										<div class="flex flex-wrap items-center gap-2">
 											<span>{egreso.detalle}</span>
-											{#if egreso.movimiento_stock_id !== null}
-												<span class="badge badge-violet">Automático</span>
-											{/if}
 										</div>
 									</td>
 									<td class="capitalize text-xs text-slate-600">{egreso.categoria}</td>
@@ -859,107 +781,6 @@
 					</button>
 					<button type="submit" disabled={guardandoEgreso} class="btn-primary">
 						{guardandoEgreso ? 'Guardando…' : 'Registrar egreso'}
-					</button>
-				</div>
-			</form>
-		</div>
-	</div>
-{/if}
-
-{#if modalReposicion}
-	<div class="modal-overlay">
-		<button
-			type="button"
-			aria-label="Cerrar"
-			class="absolute inset-0"
-			onclick={() => (modalReposicion = false)}
-		></button>
-		<div
-			class="modal-panel max-w-md"
-			role="dialog"
-			aria-modal="true"
-			aria-labelledby="titulo-reponer-stock"
-		>
-			<div class="mb-4">
-				<p class="eyebrow">Inventario</p>
-				<h2 id="titulo-reponer-stock" class="modal-title mt-1">Reponer stock</h2>
-				<p class="mt-1 text-sm text-slate-600">
-					Suma unidades y, si cargás costo, genera el egreso automático vinculado.
-				</p>
-			</div>
-			<form
-				onsubmit={(e) => {
-					e.preventDefault();
-					void confirmarReposicion();
-				}}
-				class="space-y-4"
-			>
-				<label class="label">
-					Producto *
-					<select bind:value={rProductoId} bind:this={productoReposicionInput} class="input">
-						{#if productos.length === 0}
-							<option value="">Sin productos disponibles</option>
-						{/if}
-						{#each productos as p (p.id)}
-							<option value={String(p.id)}>{p.nombre} · stock {p.stock}</option>
-						{/each}
-					</select>
-				</label>
-				<div class="grid grid-cols-2 gap-3">
-					<label class="label">
-						Cantidad *
-						<input bind:value={rCantidad} type="number" min="1" step="1" class="input" />
-					</label>
-					<label class="label">
-						Costo unitario
-						<input
-							bind:value={rCosto}
-							type="text"
-							inputmode="decimal"
-							placeholder="0 = sin egreso"
-							class="input"
-						/>
-					</label>
-					<label class="label">
-						Fecha
-						<input
-							bind:value={rFecha}
-							aria-label="Fecha de la reposición"
-							type="date"
-							class="input"
-						/>
-					</label>
-					<label class="label">
-						Medio
-						<select bind:value={rMedio} class="input">
-							<option value="efectivo">Efectivo</option>
-							<option value="mercado_pago">Mercado Pago</option>
-						</select>
-					</label>
-				</div>
-				<label class="label">
-					Proveedor / detalle *
-					<input
-						bind:value={rDetalle}
-						type="text"
-						placeholder="Ej.: Distribuidora Norte"
-						class="input"
-					/>
-				</label>
-				<label class="flex items-start gap-2 text-xs leading-relaxed text-slate-600">
-					<input
-						type="checkbox"
-						bind:checked={rSinCosto}
-						class="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600"
-					/>
-					<span>Confirmo que esta reposición no genera egreso (costo 0).</span>
-				</label>
-				<div class="flex justify-end gap-2 pt-2">
-					<button type="button" class="btn-ghost" onclick={() => (modalReposicion = false)}>
-						Cancelar
-					</button>
-					<button type="submit" disabled={reponiendo} class="btn-primary">
-						{reponiendo ? 'Reponiendo…' : 'Reponer stock'}
 					</button>
 				</div>
 			</form>
